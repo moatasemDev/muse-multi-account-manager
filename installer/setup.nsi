@@ -35,7 +35,7 @@ Section
   CreateShortcut "$SMPROGRAMS\${NAME}\Isolation self-test.lnk" "$INSTDIR\MuseMultiAccount.exe" "--selftest"
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\MuseMultiAccount.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "${NAME}"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.2.0"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.3.0"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
 
   ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\${WV2}" "pv"

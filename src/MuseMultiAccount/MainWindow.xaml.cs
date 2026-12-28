@@ -471,6 +471,23 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
+    private void OnBackup(object sender, RoutedEventArgs e)
+    {
+        var dialog = new BackupWindow(_workspaces,
+            async id =>
+            {
+                if (_model.Find(id) is { } vm) await CloseWorkspaceAsync(vm);
+                else _workspaces.SetOpen(id, false);
+            },
+            workspace =>
+            {
+                var vm = _model.Add(workspace);
+                UpdateEmptyText();
+                WorkspaceList.SelectedItem = vm;
+            }) { Owner = this };
+        dialog.ShowDialog();
+    }
+
     private void OnSettings(object sender, RoutedEventArgs e) => Run(() =>
     {
         var dialog = new SettingsWindow(_workspaces) { Owner = this };

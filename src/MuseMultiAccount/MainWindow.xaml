@@ -10,6 +10,8 @@
                  FontWeight="SemiBold" FontSize="16" Margin="14,12,14,2"/>
       <TextBlock DockPanel.Dock="Top" Text="Workspaces" Foreground="{DynamicResource MutedBrush}"
                  FontSize="11" Margin="14,0,14,8"/>
+      <Button DockPanel.Dock="Bottom" Style="{StaticResource FlatButton}" Content="💾  Backup and restore"
+              Margin="8,0,8,0" HorizontalContentAlignment="Left" Click="OnBackup"/>
       <Button DockPanel.Dock="Bottom" Style="{StaticResource FlatButton}" Content="⚙  Settings"
               Margin="8" HorizontalContentAlignment="Left" Click="OnSettings"/>
       <Button DockPanel.Dock="Bottom" Style="{StaticResource FlatButton}" Content="Closed workspaces"

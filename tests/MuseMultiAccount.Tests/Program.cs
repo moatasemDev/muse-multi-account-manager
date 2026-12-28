@@ -316,6 +316,48 @@ Test("clearing history leaves bookmarks and tabs", d =>
     Check(after.History.Count == 0 && after.Bookmarks.Count == 1 && after.Tabs.Count >= 1, "scope");
 });
 
+Test("settings export has no secrets and import creates fresh workspaces", d =>
+{
+    var m = Open(d); var w = Add(m);
+    m.AddTab(w.Id, "https://chatgpt.com/", "ChatGPT");
+    m.ToggleBookmark(w.Id, "https://github.com/", "GitHub");
+    m.RecordHistory(w.Id, "https://secret.example/", "Secret");
+    var json = BackupService.ExportSettings(m.Config);
+    Check(!json.Contains("secret.example"), "history leaked into export");
+    foreach (var word in new[] { "cookie", "token", "password" })
+        Check(!json.Contains(word, StringComparison.OrdinalIgnoreCase), "secret field " + word);
+    var imported = BackupService.ImportSettings(json);
+    Check(imported.Count == 1 && imported[0].Id != w.Id, "new id");
+    Check(imported[0].Tabs.Count == 2 && imported[0].Bookmarks.Count == 1, "tabs/bookmarks");
+    Check(imported[0].History.Count == 0, "no history");
+});
+Test("encrypted backup round-trips and wrong password fails", d =>
+{
+    var profile = Path.Combine(d, "profile");
+    Directory.CreateDirectory(Path.Combine(profile, "Default"));
+    File.WriteAllText(Path.Combine(profile, "Default", "Cookies"), "fake-session-data");
+    var workspace = new Workspace { Id = ProfileStorageService.NewId(), Name = "Work",
+        Tabs = new List<BrowserTabState> { new() { Url = "https://claude.ai/", Title = "Claude" } } };
+    var (zip, skipped) = BackupService.ZipProfile(profile, workspace);
+    Check(skipped == 0, "skipped");
+    var encrypted = BackupService.Encrypt(zip, "correct horse");
+    Check(!System.Text.Encoding.Latin1.GetString(encrypted).Contains("fake-session-data"),
+        "session data visible in encrypted backup");
+    var restored = Path.Combine(d, "restored");
+    var metadata = BackupService.UnzipProfile(BackupService.Decrypt(encrypted, "correct horse"), restored);
+    Check(metadata.Name == "Work" && metadata.Tabs.Single().Url == "https://claude.ai/", "metadata");
+    Check(File.ReadAllText(Path.Combine(restored, "Default", "Cookies")) == "fake-session-data", "profile");
+    var threw = false;
+    try { BackupService.Decrypt(encrypted, "wrong"); }
+    catch (System.Security.Cryptography.CryptographicException) { threw = true; }
+    Check(threw, "wrong password accepted");
+    var tampered = encrypted.ToArray(); tampered[^1] ^= 1;
+    threw = false;
+    try { BackupService.Decrypt(tampered, "correct horse"); }
+    catch (System.Security.Cryptography.CryptographicException) { threw = true; }
+    Check(threw, "tampered backup accepted");
+});
+
 Directory.Delete(sandbox, recursive: true);
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;

@@ -74,6 +74,15 @@ public sealed class WorkspaceManager
     }
 
     /// <summary>Abandons a workspace that never initialised. Refuses saved workspaces.</summary>
+    /// <summary>Adds an imported/restored workspace whose profile folder already exists.</summary>
+    public void Adopt(Workspace workspace)
+    {
+        Profiles.MarkAsAccount(workspace.Id);
+        Config.Workspaces.Add(workspace);
+        Config.ActiveWorkspaceId = workspace.Id;
+        Save();
+    }
+
     public void Discard(Workspace workspace)
     {
         if (Config.Workspaces.Any(w => w.Id == workspace.Id))

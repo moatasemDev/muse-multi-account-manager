@@ -1,0 +1,33 @@
+<Window x:Class="MuseMultiAccount.Views.BackupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Backup and restore" Width="560" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBrush}" ResizeMode="NoResize">
+  <StackPanel Margin="20">
+    <TextBlock Text="Settings (safe to share)" Foreground="{DynamicResource TextBrush}"
+               FontWeight="SemiBold" FontSize="15"/>
+    <TextBlock Text="Workspace names, colours, tabs, bookmarks and app settings. No cookies, no sign-ins, no history. Importing creates new workspaces; you sign in again."
+               Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+    <StackPanel Orientation="Horizontal">
+      <Button Style="{StaticResource FlatButton}" Content="Export settings..."
+              Background="{DynamicResource TabBrush}" Click="OnExport"/>
+      <Button Style="{StaticResource FlatButton}" Content="Import settings..."
+              Background="{DynamicResource TabBrush}" Margin="8,0,0,0" Click="OnImport"/>
+    </StackPanel>
+
+    <TextBlock Text="Full workspace backup (encrypted)" Foreground="{DynamicResource TextBrush}"
+               FontWeight="SemiBold" FontSize="15" Margin="0,22,0,0"/>
+    <TextBlock Text="The whole profile, including sign-ins, encrypted with your password (AES-256). The workspace must be closed while it is backed up. Restoring creates a new workspace and never overwrites an existing one. Note: Windows protects session keys per Windows user, so after reinstalling Windows some sites may ask you to sign in again even after a restore."
+               Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+    <ComboBox x:Name="WorkspaceBox" Margin="0,0,0,10"/>
+    <StackPanel Orientation="Horizontal">
+      <Button Style="{StaticResource FlatButton}" Content="Back up workspace..."
+              Background="{DynamicResource TabBrush}" Click="OnBackup"/>
+      <Button Style="{StaticResource FlatButton}" Content="Restore workspace..."
+              Background="{DynamicResource TabBrush}" Margin="8,0,0,0" Click="OnRestore"/>
+    </StackPanel>
+    <TextBlock x:Name="Status" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,14,0,0"/>
+    <Button Style="{StaticResource FlatButton}" Content="Close" Background="{DynamicResource TabBrush}"
+            HorizontalAlignment="Right" Margin="0,16,0,0" IsCancel="True"/>
+  </StackPanel>
+</Window>
