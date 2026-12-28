@@ -18,7 +18,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Single-file publish failed.' }
 Copy-Item dist/single/MuseMultiAccount.exe dist/MuseMultiAccountManager-portable-x64.exe
 $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
 if (Test-Path $nsis) {
-    & $nsis "/DSOURCE=$PSScriptRoot\dist\app" "/DOUTFILE=$PSScriptRoot\dist\MuseMultiAccountManager-Setup.exe" installer/setup.nsi
+    & $nsis "/DSOURCE=$PSScriptRoot\dist\app" "/DOUTFILE=$PSScriptRoot\dist\MuseMultiAccountManager-Setup.exe" "/DICON=$PSScriptRoot\src\MuseMultiAccount\app.ico" installer/setup.nsi
     if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
 } else {
     Write-Host 'NSIS not found: installer skipped. The portable builds are ready.'

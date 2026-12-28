@@ -13,7 +13,7 @@ dotnet publish src\MuseMultiAccount -c Release -r win-x64 --self-contained true 
 copy /y dist\single\MuseMultiAccount.exe dist\MuseMultiAccountManager-portable-x64.exe >nul || goto :fail
 set "NSIS=%ProgramFiles(x86)%\NSIS\makensis.exe"
 if exist "%NSIS%" (
-  "%NSIS%" /DSOURCE="%~dp0dist\app" /DOUTFILE="%~dp0dist\MuseMultiAccountManager-Setup.exe" installer\setup.nsi || goto :fail
+  "%NSIS%" /DSOURCE="%~dp0dist\app" /DOUTFILE="%~dp0dist\MuseMultiAccountManager-Setup.exe" /DICON="%~dp0src\MuseMultiAccount\app.ico" installer\setup.nsi || goto :fail
 ) else (
   echo NSIS not found: installer skipped. The portable builds are ready.
 )

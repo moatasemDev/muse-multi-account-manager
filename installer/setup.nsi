@@ -8,8 +8,11 @@ Name "${NAME}"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\MuseMultiAccountManager"
 RequestExecutionLevel user
-Icon "${__FILEDIR__}\..\src\MuseMultiAccount\app.ico"
-UninstallIcon "${__FILEDIR__}\..\src\MuseMultiAccount\app.ico"
+!ifndef ICON
+  !define ICON "..\src\MuseMultiAccount\app.ico"
+!endif
+Icon "${ICON}"
+UninstallIcon "${ICON}"
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
