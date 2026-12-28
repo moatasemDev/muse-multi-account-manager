@@ -139,7 +139,13 @@ public static class BackupService
     /// the caller must tell the user if any were skipped.
     /// </summary>
     public static (byte[] Zip, IReadOnlyList<string> Skipped) ZipProfile(
-        string profileDirectory, Workspace workspace, bool allowPartial = false)
+        string profileDirectory, Workspace workspace, bool allowPartial = false) =>
+        ZipProfile(profileDirectory, workspace, allowPartial, null);
+
+    /// <param name="openFile">Test hook: replaces how profile files are opened.</param>
+    internal static (byte[] Zip, IReadOnlyList<string> Skipped) ZipProfile(
+        string profileDirectory, Workspace workspace, bool allowPartial,
+        Func<string, Stream>? openFile)
     {
         using var memory = new MemoryStream();
         var skipped = new List<string>();
@@ -158,18 +164,30 @@ public static class BackupService
             foreach (var file in Directory.EnumerateFiles(profileDirectory, "*", SearchOption.AllDirectories))
             {
                 var relative = Path.GetRelativePath(profileDirectory, file).Replace('\\', '/');
+                var tempFile = Path.Combine(Path.GetTempPath(),
+                    "multispace-backup-" + Guid.NewGuid().ToString("N") + ".tmp");
                 try
                 {
-                    using var source = new FileStream(file, FileMode.Open, FileAccess.Read,
-                        FileShare.ReadWrite | FileShare.Delete);
+                    // Read the file completely BEFORE creating its zip entry, so a
+                    // mid-read failure can never leave a partial entry in the archive.
+                    using (var source = openFile?.Invoke(file) ?? new FileStream(file,
+                               FileMode.Open, FileAccess.Read,
+                               FileShare.ReadWrite | FileShare.Delete))
+                    using (var temp = new FileStream(tempFile, FileMode.CreateNew, FileAccess.Write))
+                        source.CopyTo(temp);
                     var fileEntry = zip.CreateEntry("profile/" + relative, CompressionLevel.Fastest);
+                    using var staged = new FileStream(tempFile, FileMode.Open, FileAccess.Read);
                     using var target = fileEntry.Open();
-                    source.CopyTo(target);
+                    staged.CopyTo(target);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     skipped.Add(relative);
                     FileLog.Info($"Backup could not read: {relative}");
+                }
+                finally
+                {
+                    try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { /* best effort */ }
                 }
             }
         }

@@ -431,8 +431,57 @@ Test("atomic backup write leaves no temp file and replaces cleanly", d =>
     Check(Directory.GetFiles(d).Length == 1, "temp file left behind");
 });
 
+Test("mid-read failure leaves no partial entry and partial archive restores cleanly", d =>
+{
+    var profile = Path.Combine(d, "profile");
+    Directory.CreateDirectory(profile);
+    File.WriteAllText(Path.Combine(profile, "good.txt"), "good-data");
+    File.WriteAllText(Path.Combine(profile, "flaky.txt"), new string('x', 100_000));
+    var workspace = new Workspace { Id = ProfileStorageService.NewId(), Name = "W" };
+    Stream Open(string path) => path.EndsWith("flaky.txt")
+        ? new FailAfterStream(4096)
+        : new FileStream(path, FileMode.Open, FileAccess.Read);
+    var threw = false;
+    try { BackupService.ZipProfile(profile, workspace, allowPartial: false, Open); }
+    catch (BackupIncompleteException ex) { threw = ex.Unreadable.Contains("flaky.txt"); }
+    Check(threw, "mid-read failure not reported");
+    var (zip, skipped) = BackupService.ZipProfile(profile, workspace, allowPartial: true, Open);
+    Check(skipped.Contains("flaky.txt"), "excluded not listed");
+    using (var archive = new System.IO.Compression.ZipArchive(new MemoryStream(zip)))
+        Check(archive.Entries.All(e => !e.FullName.Contains("flaky")),
+            "partial entry for excluded file exists in archive");
+    var restored = Path.Combine(d, "restored");
+    BackupService.UnzipProfile(zip, restored);
+    Check(File.ReadAllText(Path.Combine(restored, "good.txt")) == "good-data", "good file restored");
+    Check(!File.Exists(Path.Combine(restored, "flaky.txt")), "excluded file restored");
+});
+
 Directory.Delete(sandbox, recursive: true);
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 
 sealed class LinkUnavailable : Exception;
+
+
+/// <summary>Yields some bytes, then fails mid-read like a dying disk or locked file.</summary>
+sealed class FailAfterStream(int bytesBeforeFailure) : Stream
+{
+    private int _remaining = bytesBeforeFailure;
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => 0; set => throw new NotSupportedException(); }
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        if (_remaining <= 0) throw new IOException("Simulated mid-read failure.");
+        var n = Math.Min(count, _remaining);
+        Array.Fill(buffer, (byte)'x', offset, n);
+        _remaining -= n;
+        return n;
+    }
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+}

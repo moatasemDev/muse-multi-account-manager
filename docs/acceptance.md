@@ -55,3 +55,16 @@ proven; the real-account matrix in spec section 10 remains the owner's check.
    duplicate/symlink/unexpected entries rejected; restore extracts to temp first
    so failure leaves no partial workspace/profile.
 No new release until independent PR review and green Windows CI.
+
+## Second review of PR #1 (2026-12-29) — three more fixes, still no merge/release
+1. Installer now stages to a sibling folder, verifies the payload, then swaps
+   directories with rollback; the old EXE is never deleted first. CI injects a
+   failure after staging/copy began (marker file hook) and proves the previous
+   version still runs, staging is cleaned, and user data is unchanged.
+2. Partial backup: each file is read completely to a temp file before its ZIP
+   entry is created, so a mid-read failure leaves no partial entry. A unit test
+   simulates failure after some bytes were read, asserts the excluded file is
+   absent from the archive, and restores the partial archive cleanly.
+3. Crash-recovery notice is a real dialog window; the CI UI test verifies the
+   visible window and its text, then dismisses it via its OK button, instead of
+   trusting a boolean set before display.

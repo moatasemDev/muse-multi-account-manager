@@ -75,10 +75,21 @@ public partial class MainWindow : Window
     {
         if (_recoveredFromCrash)
         {
-            _recoveryNoticeShown = true;
-            if (!_ciVerifyRecovery) // CI records the notice instead of blocking on a dialog
-                Inform("The app did not close cleanly last time (crash, kill, or power loss).\n\n" +
-                       "Your workspaces, tabs and sign-ins were restored as they were. Nothing was cleared.");
+            var notice = new RecoveryNoticeWindow { Owner = this };
+            if (_ciVerifyRecovery)
+            {
+                // UI test: after the dialog is really shown, verify it is visible with
+                // the recovery text, then dismiss it through its own OK button.
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _recoveryNoticeShown = notice.IsVisible &&
+                        notice.MessageText.Text.Contains("did not close cleanly");
+                    notice.OkButton.RaiseEvent(
+                        new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                }), System.Windows.Threading.DispatcherPriority.Background);
+            }
+            notice.ShowDialog();
+            if (!_ciVerifyRecovery) _recoveryNoticeShown = true;
         }
         if (_workspaces.LoadStatus == ConfigLoadStatus.RecoveredFromBackup)
             Inform("The workspace list was damaged and was restored from its backup. No profile was deleted.");

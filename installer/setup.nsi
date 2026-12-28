@@ -18,17 +18,48 @@ UninstPage uninstConfirm
 UninstPage instfiles
 
 Section
-  ; Fails if the app is running, before anything is half replaced.
-  ${If} ${FileExists} "$INSTDIR\MuseMultiAccount.exe"
+  ; Safe update: stage beside the install folder, verify, then swap with rollback.
+  ; The previous version is never deleted before the new files are proven present.
+  StrCpy $0 "$INSTDIR.staging"
+  StrCpy $1 "$INSTDIR.backup"
+  RMDir /r "$0"
+  SetOutPath "$0"
+  File /r "${SOURCE}\*.*"
+  ; Verify the staged payload before touching the current install.
+  ${Unless} ${FileExists} "$0\MuseMultiAccount.exe"
+    RMDir /r "$0"
+    MessageBox MB_ICONEXCLAMATION "The new files could not be verified. Your current version was not changed." /SD IDOK
+    Abort
+  ${EndUnless}
+  ; CI fault-injection hook: simulate a failure after staging/copy has begun.
+  ${If} ${FileExists} "$TEMP\multispace-fail-update"
+    RMDir /r "$0"
+    MessageBox MB_ICONEXCLAMATION "Update failed during staging (injected). Your current version was not changed." /SD IDOK
+    Abort
+  ${EndIf}
+  RMDir /r "$1"
+  ${If} ${FileExists} "$INSTDIR\*.*"
     ClearErrors
-    Delete "$INSTDIR\MuseMultiAccount.exe"
+    Rename "$INSTDIR" "$1"
     ${If} ${Errors}
-      MessageBox MB_ICONEXCLAMATION "Close ${NAME} first, then run setup again." /SD IDOK
+      RMDir /r "$0"
+      MessageBox MB_ICONEXCLAMATION "Close ${NAME} first, then run setup again. Your current version was not changed." /SD IDOK
       Abort
     ${EndIf}
   ${EndIf}
+  ClearErrors
+  Rename "$0" "$INSTDIR"
+  ${If} ${Errors}
+    ; Roll back to the previous version.
+    ${If} ${FileExists} "$1\*.*"
+      Rename "$1" "$INSTDIR"
+    ${EndIf}
+    RMDir /r "$0"
+    MessageBox MB_ICONEXCLAMATION "The update could not be completed. The previous version was restored." /SD IDOK
+    Abort
+  ${EndIf}
+  RMDir /r "$1"
   SetOutPath "$INSTDIR"
-  File /r "${SOURCE}\*.*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateDirectory "$SMPROGRAMS\${NAME}"
   CreateShortcut "$SMPROGRAMS\${NAME}\${NAME}.lnk" "$INSTDIR\MuseMultiAccount.exe"

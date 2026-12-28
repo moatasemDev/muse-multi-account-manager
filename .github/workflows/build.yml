@@ -126,6 +126,18 @@ jobs:
           $test2 = Start-Process $exe -ArgumentList '--selftest','--exit' -Wait -PassThru
           if ($test2.ExitCode -ne 0) { throw "previous version no longer works after failed update" }
           Write-Host "PASS failed update left previous version working with data intact"
+          # Injected failure AFTER staging/copy has begun: previous version must survive.
+          $marker = Join-Path $env:TEMP "multispace-fail-update"
+          Set-Content $marker "fail"
+          try {
+            Start-Process $setup -ArgumentList '/S' -Wait
+          } finally { Remove-Item $marker -ErrorAction SilentlyContinue }
+          if ((Get-FileHash $exe).Hash -ne $exeHash) { throw "injected-failure update replaced the exe" }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager.staging") { throw "staging folder left behind" }
+          if ((Get-Content (Join-Path $profile "session-marker.txt")) -ne "keep-me") { throw "injected-failure update touched data" }
+          $test3 = Start-Process $exe -ArgumentList '--selftest','--exit' -Wait -PassThru
+          if ($test3.ExitCode -ne 0) { throw "previous version broken after injected update failure" }
+          Write-Host "PASS injected mid-update failure rolled back, previous version working, data intact"
           $uninstaller = "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager\uninstall.exe"
           Start-Process $uninstaller -ArgumentList '/S' -Wait
           Start-Sleep -Seconds 3
