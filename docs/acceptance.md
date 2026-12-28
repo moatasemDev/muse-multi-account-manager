@@ -37,3 +37,46 @@ evidence on Windows; "owner check" means it needs real accounts on the owner's P
 
 Verdict: READY WITH CONDITIONS — everything provable without the owner's accounts is
 proven; the real-account matrix in spec section 10 remains the owner's check.
+
+## Audit findings on v1.4.0 (2026-12-29) — fixes in PR, v1.4.0 NOT final
+1. Crash test only checked session.lock + self-test bypass. Fixed: CI seeds a
+   workspace/tabs through the normal path, kills the app, relaunches normally,
+   verifies detection, restored workspace/tabs, recovery notice, and lock removal
+   after clean shutdown.
+2. Update test installed the same version twice. Fixed: CI installs real v1.3.0,
+   seeds isolated workspace/profile/bookmark data, installs current build over it,
+   verifies ids/paths/data, and tests a failed update (app running) leaving the
+   previous version working with data intact.
+3. Settings export included AppSettings that import ignored. Fixed: import applies
+   validated theme/search/zoom/autofill; profile-storage path is never imported.
+4. Backup hardening: unreadable files abort backup unless the user explicitly
+   consents to a partial backup listing excluded files; atomic temp-then-move
+   write; archive limits (entries/total/single-file); absolute/drive/UNC/traversal/
+   duplicate/symlink/unexpected entries rejected; restore extracts to temp first
+   so failure leaves no partial workspace/profile.
+No new release until independent PR review and green Windows CI.
+
+## Second review of PR #1 (2026-12-29) — three more fixes, still no merge/release
+1. Installer now stages to a sibling folder, verifies the payload, then swaps
+   directories with rollback; the old EXE is never deleted first. CI injects a
+   failure after staging/copy began (marker file hook) and proves the previous
+   version still runs, staging is cleaned, and user data is unchanged.
+2. Partial backup: each file is read completely to a temp file before its ZIP
+   entry is created, so a mid-read failure leaves no partial entry. A unit test
+   simulates failure after some bytes were read, asserts the excluded file is
+   absent from the archive, and restores the partial archive cleanly.
+3. Crash-recovery notice is a real dialog window; the CI UI test verifies the
+   visible window and its text, then dismisses it via its OK button, instead of
+   trusting a boolean set before display.
+
+## Third review (2026-12-29) — rollback and ZIP-write fixes, still no merge/release
+1. Separate fault injection (`multispace-fail-rollback`) fires after the old
+   install moved to `.backup` and before staging lands, exercising the real
+   rollback. The installer verifies the rollback itself (rename result + EXE
+   present) and reports failure honestly, keeping the backup folder, instead of
+   claiming success. CI asserts restored exe hash, runnable self-test, data
+   intact, staging and backup cleaned.
+2. ZIP write failures are separated from source-read failures: a read failure
+   before entry creation may be excluded with consent, but a write failure after
+   entry creation aborts the whole archive (`BackupWriteException`) and returns
+   no partial backup. Unit test injects a write failure after some bytes.

@@ -74,7 +74,9 @@ public partial class App : Application
             System.IO.Directory.CreateDirectory(AppPaths.Base);
             System.IO.File.WriteAllText(AppPaths.SessionLock,
                 DateTimeOffset.UtcNow.ToString("u"));
-            var window = new MainWindow(accounts, recovered);
+            if (e.Args.Contains("--ci-seed")) SeedForCi(accounts);
+            var window = new MainWindow(accounts, recovered,
+                ciVerifyRecovery: e.Args.Contains("--ci-verify-recovery"));
             MainWindow = window;
             window.Show();
         }
@@ -86,6 +88,25 @@ public partial class App : Application
                 "MultiSpace Browser", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
+    }
+
+    /// <summary>CI only: seeds an isolated test workspace through the normal config path.</summary>
+    private static void SeedForCi(WorkspaceManager accounts)
+    {
+        if (accounts.Config.Workspaces.All(w => w.Name != "CrashTest"))
+        {
+            var workspace = accounts.CreatePending();
+            workspace.Name = "CrashTest";
+            workspace.Tabs = new System.Collections.Generic.List<BrowserTabState>
+            {
+                new() { Url = "https://example.com/", Title = "Example" },
+                new() { Url = "https://example.org/docs", Title = "Docs" },
+            };
+            workspace.ActiveTabId = workspace.Tabs[0].Id;
+            accounts.Commit(workspace);
+        }
+        System.IO.File.WriteAllText(
+            System.IO.Path.Combine(AppPaths.Base, "ci-ready.txt"), "ready");
     }
 
     public void ApplyTheme(string theme)

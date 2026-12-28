@@ -1,0 +1,14 @@
+<Window x:Class="MuseMultiAccount.Views.RecoveryNoticeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MultiSpace Browser" Width="440" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="{DynamicResource WindowBrush}">
+  <StackPanel Margin="20">
+    <TextBlock x:Name="MessageText" Foreground="{DynamicResource TextBrush}"
+               TextWrapping="Wrap" FontSize="14"/>
+    <Button x:Name="OkButton" Style="{StaticResource FlatButton}" Content="OK"
+            Background="{DynamicResource ActiveTabBrush}" HorizontalAlignment="Right"
+            Margin="0,16,0,0" IsDefault="True" Click="OnOk"/>
+  </StackPanel>
+</Window>

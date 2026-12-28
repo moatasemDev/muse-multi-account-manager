@@ -18,17 +18,74 @@ UninstPage uninstConfirm
 UninstPage instfiles
 
 Section
-  ; Fails if the app is running, before anything is half replaced.
-  ${If} ${FileExists} "$INSTDIR\MuseMultiAccount.exe"
+  ; Safe update: stage beside the install folder, verify, then swap with rollback.
+  ; The previous version is never deleted before the new files are proven present.
+  StrCpy $0 "$INSTDIR.staging"
+  StrCpy $1 "$INSTDIR.backup"
+  RMDir /r "$0"
+  SetOutPath "$0"
+  File /r "${SOURCE}\*.*"
+  ; Verify the staged payload before touching the current install.
+  ${Unless} ${FileExists} "$0\MuseMultiAccount.exe"
+    SetOutPath "$TEMP"
+    RMDir /r "$0"
+    MessageBox MB_ICONEXCLAMATION "The new files could not be verified. Your current version was not changed." /SD IDOK
+    Abort
+  ${EndUnless}
+  ; CI fault-injection hook: simulate a failure after staging/copy has begun.
+  ${If} ${FileExists} "$TEMP\multispace-fail-update"
+    SetOutPath "$TEMP"
+    RMDir /r "$0"
+    MessageBox MB_ICONEXCLAMATION "Update failed during staging (injected). Your current version was not changed." /SD IDOK
+    Abort
+  ${EndIf}
+  RMDir /r "$1"
+  ${If} ${FileExists} "$INSTDIR\*.*"
     ClearErrors
-    Delete "$INSTDIR\MuseMultiAccount.exe"
+    Rename "$INSTDIR" "$1"
     ${If} ${Errors}
-      MessageBox MB_ICONEXCLAMATION "Close ${NAME} first, then run setup again." /SD IDOK
+      SetOutPath "$TEMP"
+      RMDir /r "$0"
+      MessageBox MB_ICONEXCLAMATION "Close ${NAME} first, then run setup again. Your current version was not changed." /SD IDOK
       Abort
     ${EndIf}
   ${EndIf}
+  ; CI fault-injection hook: fail AFTER the old install moved to backup,
+  ; BEFORE staging moves into place, to exercise the real rollback path.
+  ${If} ${FileExists} "$TEMP\multispace-fail-rollback"
+    Goto rollback
+  ${EndIf}
+  ClearErrors
+  Rename "$0" "$INSTDIR"
+  ${If} ${Errors}
+    Goto rollback
+  ${EndIf}
+  Goto swapped
+  rollback:
+    ; Restore the previous version and VERIFY the rollback itself.
+    ${If} ${FileExists} "$1\*.*"
+      ClearErrors
+      Rename "$1" "$INSTDIR"
+      ${If} ${Errors}
+        SetOutPath "$TEMP"
+        RMDir /r "$0"
+        MessageBox MB_ICONSTOP "The update failed AND the previous version could not be restored automatically. Your previous files are kept in: $1" /SD IDOK
+        Abort
+      ${EndIf}
+      ${Unless} ${FileExists} "$INSTDIR\MuseMultiAccount.exe"
+        SetOutPath "$TEMP"
+        RMDir /r "$0"
+        MessageBox MB_ICONSTOP "The update failed and the restored folder is incomplete. Your previous files may still be in: $1" /SD IDOK
+        Abort
+      ${EndUnless}
+    ${EndIf}
+    SetOutPath "$TEMP"
+    RMDir /r "$0"
+    MessageBox MB_ICONEXCLAMATION "The update could not be completed. The previous version was restored and verified." /SD IDOK
+    Abort
+  swapped:
+  RMDir /r "$1"
   SetOutPath "$INSTDIR"
-  File /r "${SOURCE}\*.*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateDirectory "$SMPROGRAMS\${NAME}"
   CreateShortcut "$SMPROGRAMS\${NAME}\${NAME}.lnk" "$INSTDIR\MuseMultiAccount.exe"

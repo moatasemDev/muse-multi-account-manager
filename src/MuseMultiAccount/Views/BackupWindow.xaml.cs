@@ -53,14 +53,21 @@ public partial class BackupWindow : Window
         if (dialog.ShowDialog(this) != true) return;
         try
         {
-            var imported = BackupService.ImportSettings(File.ReadAllText(dialog.FileName));
+            var (imported, settings) = BackupService.ImportSettings(File.ReadAllText(dialog.FileName));
+            // Apply the exported app settings (validated; profile path is never imported).
+            var current = _workspaces.Config.Settings;
+            current.Theme = settings.Theme;
+            current.SearchEngine = settings.SearchEngine;
+            current.DefaultZoom = settings.DefaultZoom;
+            current.AutofillCredentials = settings.AutofillCredentials;
+            _workspaces.Save();
             foreach (var workspace in imported)
             {
                 _workspaces.Profiles.CreateNew(workspace.Id);
                 _workspaces.Adopt(workspace);
                 _adopt(workspace);
             }
-            Status.Text = $"Imported {imported.Count} workspace(s) with fresh profiles. Sign in again in each.";
+            Status.Text = $"Imported {imported.Count} workspace(s) with fresh profiles and applied the exported app settings (theme/search/zoom/autofill). The profile-storage path is never imported. Restart the app to see theme/zoom everywhere.";
             RefreshWorkspaces();
         }
         catch (Exception ex) { Status.Text = ex.Message; }
@@ -96,13 +103,30 @@ public partial class BackupWindow : Window
         try
         {
             Status.Text = "Backing up...";
-            var (zip, skipped) = await Task.Run(() =>
-                BackupService.ZipProfile(_workspaces.Profiles.GetPath(workspace.Id), workspace));
+            byte[] zip;
+            try
+            {
+                (zip, _) = await Task.Run(() =>
+                    BackupService.ZipProfile(_workspaces.Profiles.GetPath(workspace.Id), workspace));
+            }
+            catch (BackupIncompleteException ex)
+            {
+                var list = string.Join("\n", ex.Unreadable.Take(20));
+                if (MessageBox.Show(this,
+                        "These profile files could not be read, so the backup would be incomplete:\n\n" +
+                        list + "\n\nCreate a PARTIAL backup without them?",
+                        Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                    != MessageBoxResult.Yes)
+                {
+                    Status.Text = "Backup cancelled. No incomplete backup was created.";
+                    return;
+                }
+                (zip, _) = await Task.Run(() => BackupService.ZipProfile(
+                    _workspaces.Profiles.GetPath(workspace.Id), workspace, allowPartial: true));
+            }
             var encrypted = await Task.Run(() => BackupService.Encrypt(zip, password.Value));
-            await File.WriteAllBytesAsync(dialog.FileName, encrypted);
-            Status.Text = skipped == 0
-                ? $"Backup saved: {dialog.FileName}"
-                : $"Backup saved, but {skipped} locked file(s) were skipped. Reopen the workspace, close it, and back up again for a complete copy.";
+            await Task.Run(() => BackupService.WriteAtomically(dialog.FileName, encrypted));
+            Status.Text = $"Backup saved: {dialog.FileName}";
         }
         catch (Exception ex)
         {
@@ -130,11 +154,28 @@ public partial class BackupWindow : Window
         try
         {
             Status.Text = "Restoring...";
+            if (new FileInfo(dialog.FileName).Length > BackupService.MaxBackupFileBytes)
+                throw new InvalidDataException("The backup file is too large.");
             var encrypted = await File.ReadAllBytesAsync(dialog.FileName);
             var zip = await Task.Run(() => BackupService.Decrypt(encrypted, password.Value));
-            _workspaces.Profiles.CreateNew(workspace.Id);
-            var metadata = await Task.Run(() =>
-                BackupService.UnzipProfile(zip, _workspaces.Profiles.GetPath(workspace.Id)));
+            // Extract to a temp folder first: a failed restore leaves no partial profile.
+            var tempDir = Path.Combine(Path.GetTempPath(), "multispace-restore-" + Guid.NewGuid().ToString("N"));
+            BackupService.WorkspaceBackupMetadata metadata;
+            try
+            {
+                metadata = await Task.Run(() => BackupService.UnzipProfile(zip, tempDir));
+                _workspaces.Profiles.CreateNew(workspace.Id);
+                var destination = _workspaces.Profiles.GetPath(workspace.Id);
+                foreach (var dir in Directory.EnumerateDirectories(tempDir, "*", SearchOption.AllDirectories))
+                    Directory.CreateDirectory(Path.Combine(destination, Path.GetRelativePath(tempDir, dir)));
+                foreach (var file in Directory.EnumerateFiles(tempDir, "*", SearchOption.AllDirectories))
+                    File.Move(file, Path.Combine(destination, Path.GetRelativePath(tempDir, file)));
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); }
+                catch { /* best effort */ }
+            }
             workspace.Name = metadata.Name + " (restored)";
             workspace.Color = metadata.Color;
             workspace.Icon = metadata.Icon;

@@ -23,11 +23,15 @@ public partial class MainWindow : Window
     private bool _switching;
 
     private readonly bool _recoveredFromCrash;
+    private readonly bool _ciVerifyRecovery;
+    private bool _recoveryNoticeShown;
 
-    public MainWindow(WorkspaceManager workspaces, bool recoveredFromCrash = false)
+    public MainWindow(WorkspaceManager workspaces, bool recoveredFromCrash = false,
+        bool ciVerifyRecovery = false)
     {
         _workspaces = workspaces;
         _recoveredFromCrash = recoveredFromCrash;
+        _ciVerifyRecovery = ciVerifyRecovery;
         InitializeComponent();
         DataContext = _model;
         _model.Load(workspaces.Config.Workspaces);
@@ -43,6 +47,25 @@ public partial class MainWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ReportConfigurationProblems();
+        if (_ciVerifyRecovery)
+        {
+            var result = new
+            {
+                recovered = _recoveredFromCrash,
+                noticeShown = _recoveryNoticeShown,
+                workspaces = _workspaces.Config.Workspaces.Select(w => new
+                {
+                    name = w.Name,
+                    id = w.Id,
+                    tabs = w.Tabs.Select(tab => tab.Url).ToArray(),
+                }).ToArray(),
+            };
+            System.IO.File.WriteAllText(
+                System.IO.Path.Combine(AppPaths.Base, "ci-verify.json"),
+                System.Text.Json.JsonSerializer.Serialize(result));
+            Dispatcher.BeginInvoke(new Action(Close)); // clean shutdown removes the lock
+            return;
+        }
         var active = _workspaces.Config.ActiveWorkspaceId;
         WorkspaceList.SelectedItem =
             (active is null ? null : _model.Find(active)) ?? _model.Workspaces.FirstOrDefault();
@@ -51,8 +74,23 @@ public partial class MainWindow : Window
     private void ReportConfigurationProblems()
     {
         if (_recoveredFromCrash)
-            Inform("The app did not close cleanly last time (crash, kill, or power loss).\n\n" +
-                   "Your workspaces, tabs and sign-ins were restored as they were. Nothing was cleared.");
+        {
+            var notice = new RecoveryNoticeWindow { Owner = this };
+            if (_ciVerifyRecovery)
+            {
+                // UI test: after the dialog is really shown, verify it is visible with
+                // the recovery text, then dismiss it through its own OK button.
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _recoveryNoticeShown = notice.IsVisible &&
+                        notice.MessageText.Text.Contains("did not close cleanly");
+                    notice.OkButton.RaiseEvent(
+                        new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                }), System.Windows.Threading.DispatcherPriority.Background);
+            }
+            notice.ShowDialog();
+            if (!_ciVerifyRecovery) _recoveryNoticeShown = true;
+        }
         if (_workspaces.LoadStatus == ConfigLoadStatus.RecoveredFromBackup)
             Inform("The workspace list was damaged and was restored from its backup. No profile was deleted.");
         if (_workspaces.LoadStatus == ConfigLoadStatus.Migrated)

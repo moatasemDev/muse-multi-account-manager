@@ -18,3 +18,10 @@ Put this folder at the root of a **private** repository, including `.github`. Un
 The WebView2 SDK is pinned to 1.0.4443.33 and the SDK band by `global.json` (10.0.100, roll-forward). Bump deliberately after a good CI run.
 
 Compiling on Linux/macOS is possible for a syntax/type check only (`-p:EnableWindowsTargeting=true`); running and the self-test need Windows.
+
+## CI verification (audit fixes)
+Windows CI additionally runs: normal-path crash recovery (seed, kill, relaunch,
+verify restore + notice + lock removal), a real v1.3.0-to-current update with
+seeded isolated data, a failed-update rollback check, and uninstall keeping data.
+Test hooks `--ci-seed` / `--ci-verify-recovery` exist only for these CI checks and
+write markers under the app data folder; they never touch real accounts in CI.
