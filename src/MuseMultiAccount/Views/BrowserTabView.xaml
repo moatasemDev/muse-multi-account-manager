@@ -1,0 +1,25 @@
+<UserControl x:Class="MuseMultiAccount.Views.BrowserTabView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{DynamicResource WindowBrush}">
+  <Grid>
+    <Grid x:Name="BrowserHost"/>
+    <!-- New-tab page: plain shortcuts, any URL works from the address bar. -->
+    <StackPanel x:Name="NewTabPanel" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="640">
+      <TextBlock Text="MultiSpace Browser" Foreground="{DynamicResource TextBrush}" FontSize="26"
+                 FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+      <TextBlock Text="Type an address or search above, or pick a site. This workspace keeps its own sign-ins."
+                 Foreground="{DynamicResource MutedBrush}" FontSize="13" TextWrapping="Wrap"
+                 TextAlignment="Center" Margin="0,0,0,20"/>
+      <WrapPanel x:Name="Shortcuts" HorizontalAlignment="Center"/>
+    </StackPanel>
+    <StackPanel x:Name="Panel" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="520"
+                Visibility="Collapsed">
+      <TextBlock x:Name="Message" Foreground="{DynamicResource TextBrush}" FontSize="15"
+                 TextWrapping="Wrap" TextAlignment="Center"/>
+      <Button x:Name="RetryButton" Content="Retry" Style="{StaticResource FlatButton}"
+              Background="{DynamicResource TabBrush}" HorizontalAlignment="Center"
+              Margin="0,16,0,0" Visibility="Collapsed" Click="OnRetry"/>
+    </StackPanel>
+  </Grid>
+</UserControl>

@@ -7,13 +7,13 @@ dotnet --version || goto :fail
 dotnet run --project tests\MuseMultiAccount.Tests -c Release || goto :fail
 if exist dist rmdir /s /q dist
 dotnet publish src\MuseMultiAccount -c Release -r win-x64 --self-contained true -o dist\app || goto :fail
-tar -a -c -f dist\MuseMultiAccountManager-portable-x64.zip -C dist\app . || goto :fail
+tar -a -c -f dist\MultiSpaceBrowser-portable-x64.zip -C dist\app . || goto :fail
 rem Single-file portable EXE (native WebView2 loader is extracted at first run).
 dotnet publish src\MuseMultiAccount -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist\single || goto :fail
-copy /y dist\single\MuseMultiAccount.exe dist\MuseMultiAccountManager-portable-x64.exe >nul || goto :fail
+copy /y dist\single\MuseMultiAccount.exe dist\MultiSpaceBrowser-portable-x64.exe >nul || goto :fail
 set "NSIS=%ProgramFiles(x86)%\NSIS\makensis.exe"
 if exist "%NSIS%" (
-  "%NSIS%" /DSOURCE="%~dp0dist\app" /DOUTFILE="%~dp0dist\MuseMultiAccountManager-Setup.exe" /DICON="%~dp0src\MuseMultiAccount\app.ico" installer\setup.nsi || goto :fail
+  "%NSIS%" /DSOURCE="%~dp0dist\app" /DOUTFILE="%~dp0dist\MultiSpaceBrowser-Setup.exe" /DICON="%~dp0src\MuseMultiAccount\app.ico" installer\setup.nsi || goto :fail
 ) else (
   echo NSIS not found: installer skipped. The portable builds are ready.
 )

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using MuseMultiAccount.Core;
+using MuseMultiAccount.Services;
 using MuseMultiAccount.ViewModels;
 using MuseMultiAccount.Views;
 
@@ -10,335 +11,466 @@ namespace MuseMultiAccount;
 
 public partial class MainWindow : Window
 {
-    private readonly AccountManager _accounts;
+    private readonly WorkspaceManager _workspaces;
     private readonly MainViewModel _model = new();
-    /// <summary>At most one view, and so one browser, per account.</summary>
-    private readonly Dictionary<string, AccountTabView> _views = new();
-    /// <summary>Accounts still initialising; they are not in the configuration yet.</summary>
-    private readonly Dictionary<string, MuseAccount> _pending = new();
-    /// <summary>Accounts whose browser is shutting down. They cannot be reopened until it has.</summary>
-    private readonly HashSet<string> _closing = new();
-    private readonly List<Task> _closeTasks = new();
+    private readonly Dictionary<string, WorkspaceSession> _sessions = new();
+    private readonly Dictionary<string, Workspace> _pending = new();
+    private readonly Dictionary<string, List<(string Url, string Title)>> _closedTabs = new();
+    private readonly HashSet<string> _closingWorkspaces = new();
     private bool _shuttingDown;
     private bool _readyToClose;
+    private bool _switching;
 
-    public MainWindow(AccountManager accounts)
+    public MainWindow(WorkspaceManager workspaces)
     {
-        _accounts = accounts;
+        _workspaces = workspaces;
         InitializeComponent();
         DataContext = _model;
-        _model.Load(accounts.Config.Accounts);
+        _model.Load(workspaces.Config.Workspaces);
         UpdateEmptyText();
         Loaded += OnLoaded;
         PreviewKeyDown += OnPreviewKeyDown;
     }
 
+    private WorkspaceViewModel? ActiveWorkspace => WorkspaceList.SelectedItem as WorkspaceViewModel;
+    private TabViewModel? ActiveTab => TabList.SelectedItem as TabViewModel;
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ReportConfigurationProblems();
-        // Lazy: only the last used account starts now.
-        var active = _accounts.Config.ActiveAccountId;
-        TabList.SelectedItem = (active is null ? null : _model.Find(active)) ?? _model.Tabs.FirstOrDefault();
+        var active = _workspaces.Config.ActiveWorkspaceId;
+        WorkspaceList.SelectedItem =
+            (active is null ? null : _model.Find(active)) ?? _model.Workspaces.FirstOrDefault();
     }
 
     private void ReportConfigurationProblems()
     {
-        if (_accounts.LoadStatus == ConfigLoadStatus.RecoveredFromBackup)
-            Inform("The account list was damaged and was restored from its backup. No profile was deleted.");
-
-        if (_accounts.LoadStatus == ConfigLoadStatus.Corrupted)
-            Inform("The account list and its backup could not be read. A copy of the damaged file was kept in\n" +
-                   System.IO.Path.GetDirectoryName(AppPaths.ConfigFile) + "\n\nNo profile was deleted. If you had chosen " +
-                   "a custom profile location, select it again in Settings, then restart the app to recover the accounts.");
-
-        var count = _accounts.CountRecoverable();
+        if (_workspaces.LoadStatus == ConfigLoadStatus.RecoveredFromBackup)
+            Inform("The workspace list was damaged and was restored from its backup. No profile was deleted.");
+        if (_workspaces.LoadStatus == ConfigLoadStatus.Migrated)
+            Inform("Your Muse accounts are now workspaces, with the same sign-ins. " +
+                   "Each workspace can hold many tabs and any website.");
+        if (_workspaces.LoadStatus == ConfigLoadStatus.Corrupted)
+            Inform("The workspace list and its backup could not be read. A copy of the damaged file was kept in\n" +
+                   System.IO.Path.GetDirectoryName(AppPaths.ConfigFile) +
+                   "\n\nNo profile was deleted. If you had chosen a custom profile location, " +
+                   "select it again in Settings, then restart the app to recover the workspaces.");
+        var count = _workspaces.CountRecoverable();
         if (count == 0) return;
-        if (Ask($"{count} saved account profile(s) are on this PC but not in the account list.\n\n" +
+        if (Ask($"{count} saved workspace profile(s) are on this PC but not in the workspace list.\n\n" +
                 "Add them back? Choosing No keeps the files untouched."))
         {
-            _accounts.RecoverProfiles();
-            _model.Load(_accounts.Config.Accounts);
+            _workspaces.RecoverProfiles();
+            _model.Load(_workspaces.Config.Workspaces);
             UpdateEmptyText();
         }
     }
 
-    // ----- Adding and showing accounts -----
+    // ----- Workspace lifecycle -----
 
-    private void OnAdd(object sender, RoutedEventArgs e) => Run(AddAccountAsync);
-
-    private async Task AddAccountAsync()
+    private WorkspaceSession SessionFor(WorkspaceViewModel workspace)
     {
-        if (_shuttingDown) return;
-        var account = _accounts.CreatePending();
-        _pending[account.Id] = account;
-        var tab = new TabViewModel(account.Id, account.Name);
-        _model.Tabs.Add(tab);
-        UpdateEmptyText();
-        var view = CreateView(account.Id);
-        TabList.SelectedItem = tab;
-        TabList.ScrollIntoView(tab);
-        await StartViewAsync(account.Id, view);
+        if (_sessions.TryGetValue(workspace.Id, out var session)) return session;
+        var settings = _workspaces.Config.Settings;
+        session = new WorkspaceSession(
+            _workspaces.Profiles.GetPath(workspace.Id), settings.DefaultZoom, settings.Theme,
+            settings.AutofillCredentials, () => this,
+            url => Dispatcher.BeginInvoke(new Action(() => Run(() => AddTabAsync(workspace, url)))));
+        _sessions[workspace.Id] = session;
+        return session;
     }
 
-    private void OnTabSelected(object sender, SelectionChangedEventArgs e)
+    private BrowserTabView ViewFor(WorkspaceViewModel workspace, TabViewModel tab)
     {
-        if (TabList.SelectedItem is not TabViewModel tab || _shuttingDown) return;
-        Run(async () =>
+        var session = SessionFor(workspace);
+        if (session.Tabs.TryGetValue(tab.Id, out var view)) return view;
+        view = session.CreateTab(tab.State);
+        view.Visibility = Visibility.Hidden;
+        view.StateChanged += (_, _) => OnTabStateChanged(workspace, tab, view);
+        view.Navigated += (_, url) =>
         {
-            // Never create a second browser on a profile whose previous one is still exiting.
-            await WaitWhileClosingAsync(tab.Id);
-            if (_shuttingDown || (TabList.SelectedItem as TabViewModel)?.Id != tab.Id) return;
-            var isNew = !_views.TryGetValue(tab.Id, out var view);
-            view ??= CreateView(tab.Id);
-            foreach (var (id, other) in _views) other.SetInForeground(id == tab.Id);
-            // Start first: a failed save must not leave a tab that never starts.
-            var start = isNew ? StartViewAsync(tab.Id, view) : Task.CompletedTask;
-            if (!_pending.ContainsKey(tab.Id)) _accounts.SetActive(tab.Id);
-            await start;
-        });
-    }
-
-    private AccountTabView CreateView(string id)
-    {
-        var view = new AccountTabView(_accounts.Profiles.GetPath(id),
-            _accounts.Config.Settings.DefaultZoom, _accounts.Config.Settings.Theme);
-        view.RestartRequested += (_, _) => Run(() => RestartAsync(id));
-        view.AcceleratorRequested += (_, action) => OnAccelerator(action, id);
-        _views[id] = view;
+            if (!_pending.ContainsKey(workspace.Id))
+            {
+                _workspaces.UpdateTab(workspace.Id, tab.Id, url, view.CurrentTitle);
+                _workspaces.RecordHistory(workspace.Id, url, view.CurrentTitle);
+                tab.Refresh();
+            }
+        };
+        view.RestartRequested += (_, _) => Run(() => RestartWorkspaceAsync(workspace));
+        view.AcceleratorRequested += (_, action) => OnAccelerator(action);
         BrowserViews.Children.Add(view);
         return view;
     }
 
-    private async Task StartViewAsync(string id, AccountTabView view)
+    private async Task ShowWorkspaceAsync(WorkspaceViewModel workspace)
     {
+        _switching = true;
         try
         {
-            if (!await view.StartAsync()) return; // closed while starting
-            if (_shuttingDown || _views.GetValueOrDefault(id) != view) return;
-            if (_pending.Remove(id, out var account))
+            TabList.ItemsSource = workspace.Tabs;
+            var tab = workspace.FindTab(workspace.Workspace.ActiveTabId ?? "")
+                      ?? workspace.Tabs.FirstOrDefault();
+            TabList.SelectedItem = tab;
+        }
+        finally { _switching = false; }
+        if (ActiveTab is { } active) await ShowTabAsync(workspace, active);
+        UpdateChrome();
+    }
+
+    private async Task ShowTabAsync(WorkspaceViewModel workspace, TabViewModel tab)
+    {
+        foreach (var (id, session) in _sessions)
+            foreach (var (tabId, other) in session.Tabs)
+                other.SetInForeground(id == workspace.Id && tabId == tab.Id);
+        var view = ViewFor(workspace, tab);
+        view.SetInForeground(true);
+        if (!view.IsStarted)
+        {
+            try
             {
-                account.LastOpenedUtc = DateTimeOffset.UtcNow;
-                _accounts.Commit(account); // saved only now that the browser works
+                if (!await SessionFor(workspace).StartTabAsync(view)) return;
+                tab.IsLoaded = true;
+                if (_pending.Remove(workspace.Id, out var pending))
+                {
+                    pending.LastOpenedUtc = DateTimeOffset.UtcNow;
+                    _workspaces.Commit(pending); // saved only now that the browser works
+                }
             }
-            if (_model.Find(id) is { } tab) tab.IsLoaded = true;
-            view.SetInForeground((TabList.SelectedItem as TabViewModel)?.Id == id);
+            catch (Exception ex)
+            {
+                FileLog.Error("Workspace failed to start", ex);
+                view.ShowError($"This workspace could not start.\n\n{ex.Message}\n\n" +
+                               "Your other workspaces are not affected." +
+                               (_pending.ContainsKey(workspace.Id) ? " The new workspace has not been saved." : ""),
+                    () => Run(() => RestartWorkspaceAsync(workspace)));
+            }
         }
-        catch (Exception ex)
+        UpdateChrome();
+    }
+
+    private async Task RestartWorkspaceAsync(WorkspaceViewModel workspace)
+    {
+        await CloseSessionAsync(workspace.Id);
+        if (_shuttingDown || _model.Find(workspace.Id) is null) return;
+        foreach (var item in workspace.Tabs) item.IsLoaded = false;
+        if (ActiveWorkspace?.Id == workspace.Id && ActiveTab is { } active)
+            await ShowTabAsync(workspace, active);
+    }
+
+    private async Task CloseSessionAsync(string workspaceId)
+    {
+        if (!_sessions.Remove(workspaceId, out var session)) return;
+        _closingWorkspaces.Add(workspaceId);
+        try
         {
-            FileLog.Error("Account failed to start", ex);
-            view.ShowError($"This account could not start.\n\n{ex.Message}\n\nYour other accounts are not affected." +
-                (_pending.ContainsKey(id) ? " The new account has not been saved." : ""),
-                () => Run(() => RestartAsync(id)));
+            foreach (var view in session.Tabs.Values) BrowserViews.Children.Remove(view);
+            await session.CloseAsync();
         }
+        finally { _closingWorkspaces.Remove(workspaceId); }
     }
 
-    /// <summary>Waits (bounded) until this account's previous browser has fully exited.</summary>
-    private async Task WaitWhileClosingAsync(string id)
+    private void OnWorkspaceSelected(object sender, SelectionChangedEventArgs e)
     {
-        for (var i = 0; i < 150 && IsBusy(id) && !_shuttingDown; i++)
-            await Task.Delay(200);
-    }
-
-    private async Task RestartAsync(string id)
-    {
-        await CloseViewAsync(id);
-        await WaitWhileClosingAsync(id);
-        if (_shuttingDown || _model.Find(id) is null || _views.ContainsKey(id)) return;
-        var view = CreateView(id);
-        view.SetInForeground((TabList.SelectedItem as TabViewModel)?.Id == id);
-        await StartViewAsync(id, view);
-    }
-
-    // ----- Closing, removing, renaming -----
-
-    /// <summary>Returns false if this account is already being closed.</summary>
-    private async Task<bool> CloseViewAsync(string id)
-    {
-        if (_closing.Contains(id)) return false;
-        if (!_views.Remove(id, out var view)) return true;
-        _closing.Add(id);
-        view.Visibility = Visibility.Hidden;
-        if (_model.Find(id) is { } tab) tab.IsLoaded = false;
-        var task = view.CloseAsync();
-        _closeTasks.Add(task);
-        try { await task; }
-        finally
+        if (ActiveWorkspace is not { } workspace || _shuttingDown) return;
+        Run(async () =>
         {
-            _closing.Remove(id);
-            _closeTasks.Remove(task);
-            BrowserViews.Children.Remove(view);
-        }
-        return true;
+            while (_closingWorkspaces.Contains(workspace.Id) && !_shuttingDown)
+                await Task.Delay(200);
+            if (!_pending.ContainsKey(workspace.Id)) _workspaces.SetActive(workspace.Id);
+            await ShowWorkspaceAsync(workspace);
+        });
     }
 
-    private async Task CloseTabAsync(TabViewModel tab)
+    private void OnAddWorkspace(object sender, RoutedEventArgs e) => Run(AddWorkspaceAsync);
+
+    private async Task AddWorkspaceAsync()
     {
-        _model.Tabs.Remove(tab);
+        if (_shuttingDown) return;
+        var workspace = _workspaces.CreatePending();
+        _pending[workspace.Id] = workspace;
+        var vm = _model.Add(workspace);
         UpdateEmptyText();
-        if (_pending.Remove(tab.Id, out var unsaved))
+        WorkspaceList.SelectedItem = vm;
+        WorkspaceList.ScrollIntoView(vm);
+        await ShowWorkspaceAsync(vm);
+    }
+
+    private async Task CloseWorkspaceAsync(WorkspaceViewModel workspace)
+    {
+        _model.Workspaces.Remove(workspace);
+        UpdateEmptyText();
+        if (_pending.Remove(workspace.Id, out var unsaved))
         {
-            await CloseViewAsync(tab.Id);
-            _accounts.Discard(unsaved); // never finished initialising
+            await CloseSessionAsync(workspace.Id);
+            _workspaces.Discard(unsaved);
         }
         else
         {
-            _accounts.SetOpen(tab.Id, false);
-            _closing.Add(tab.Id + ":tab");
-            try { await CloseViewAsync(tab.Id); }
-            finally { _closing.Remove(tab.Id + ":tab"); }
+            _workspaces.SetOpen(workspace.Id, false);
+            await CloseSessionAsync(workspace.Id);
         }
-        if (TabList.SelectedItem is null) TabList.SelectedItem = _model.Tabs.LastOrDefault();
+        if (WorkspaceList.SelectedItem is null)
+            WorkspaceList.SelectedItem = _model.Workspaces.LastOrDefault();
     }
 
-    private bool IsBusy(string id) => _closing.Contains(id) || _closing.Contains(id + ":tab");
-
-    private async Task RemoveAccountAsync(string id)
+    private async Task RemoveWorkspaceAsync(string id)
     {
-        if (IsBusy(id)) return;
+        if (_closingWorkspaces.Contains(id)) return;
         var pending = _pending.ContainsKey(id);
-        var name = pending ? _pending[id].Name : _accounts.Find(id).Name;
-        if (!Ask($"Remove \"{name}\"?\n\nThis permanently deletes its sign-in and browsing data on this PC. " +
-                 "Your Muse account itself is not deleted.", MessageBoxImage.Warning)) return;
-
-        pending = _pending.ContainsKey(id); // it may have finished starting while the question was open
-        if (_model.Find(id) is { } tab)
+        var name = pending ? _pending[id].Name : _workspaces.Find(id).Name;
+        if (!Ask($"Remove workspace \"{name}\"?\n\nThis permanently deletes all its sign-ins, " +
+                 "tabs and browsing data on this PC. The websites' accounts themselves are not deleted.",
+                MessageBoxImage.Warning)) return;
+        pending = _pending.ContainsKey(id);
+        if (_model.Find(id) is { } vm)
         {
-            if (pending) { await CloseTabAsync(tab); return; }
-            _model.Tabs.Remove(tab);
+            if (pending) { await CloseWorkspaceAsync(vm); return; }
+            _model.Workspaces.Remove(vm);
             UpdateEmptyText();
         }
-        _closing.Add(id + ":tab");
-        try
-        {
-            await CloseViewAsync(id);
-            if (!_accounts.Remove(id))
-                Inform("Some files are still in use. They will be deleted the next time the app starts.");
-        }
-        finally { _closing.Remove(id + ":tab"); }
-        if (TabList.SelectedItem is null) TabList.SelectedItem = _model.Tabs.LastOrDefault();
+        await CloseSessionAsync(id);
+        if (!_workspaces.Remove(id))
+            Inform("Some files are still in use. They will be deleted the next time the app starts.");
+        if (WorkspaceList.SelectedItem is null)
+            WorkspaceList.SelectedItem = _model.Workspaces.LastOrDefault();
     }
 
-    private void RenameAccount(string id)
+    private void RenameWorkspace(string id)
     {
         if (_pending.ContainsKey(id)) return;
-        var dialog = new RenameWindow(_accounts.Find(id).Name) { Owner = this };
+        var dialog = new RenameWindow(_workspaces.Find(id).Name) { Owner = this };
         if (dialog.ShowDialog() != true) return;
-        var duplicate = _accounts.Config.Accounts.Any(a => a.Id != id &&
-            string.Equals(a.Name, dialog.Value.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (duplicate && !Ask("Another account already has this name. Use it anyway?")) return;
-        if (_accounts.Rename(id, dialog.Value) && _model.Find(id) is { } tab)
-            tab.Name = _accounts.Find(id).Name;
+        var duplicate = _workspaces.Config.Workspaces.Any(w => w.Id != id &&
+            string.Equals(w.Name, dialog.Value.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (duplicate && !Ask("Another workspace already has this name. Use it anyway?")) return;
+        if (_workspaces.Rename(id, dialog.Value) && _model.Find(id) is { } vm)
+        {
+            vm.Name = _workspaces.Find(id).Name;
+            vm.Refresh();
+        }
     }
 
-    private void Reopen(string id)
+    private void ReopenWorkspace(string id)
     {
-        if (IsBusy(id)) { Inform("This account is still closing. Try again in a moment."); return; }
+        if (_closingWorkspaces.Contains(id))
+        {
+            Inform("This workspace is still closing. Try again in a moment.");
+            return;
+        }
         if (_model.Find(id) is null)
         {
-            _accounts.SetOpen(id, true);
-            _model.Tabs.Add(new TabViewModel(id, _accounts.Find(id).Name));
+            _workspaces.SetOpen(id, true);
+            _model.Add(_workspaces.Find(id));
             UpdateEmptyText();
         }
-        TabList.SelectedItem = _model.Find(id);
+        WorkspaceList.SelectedItem = _model.Find(id);
     }
+
+    // ----- Tabs -----
+
+    private void OnTabSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (_switching || ActiveWorkspace is not { } workspace || ActiveTab is not { } tab ||
+            _shuttingDown) return;
+        Run(async () =>
+        {
+            if (!_pending.ContainsKey(workspace.Id))
+                _workspaces.SetActiveTab(workspace.Id, tab.Id);
+            await ShowTabAsync(workspace, tab);
+        });
+    }
+
+    private void OnAddTab(object sender, RoutedEventArgs e)
+    {
+        if (ActiveWorkspace is { } workspace) Run(() => AddTabAsync(workspace, "about:blank"));
+    }
+
+    private async Task AddTabAsync(WorkspaceViewModel workspace, string url)
+    {
+        BrowserTabState state;
+        if (_pending.TryGetValue(workspace.Id, out var pending))
+        {
+            state = new BrowserTabState { Url = url };
+            pending.Tabs.Add(state);
+            pending.ActiveTabId = state.Id;
+        }
+        else state = _workspaces.AddTab(workspace.Id, url);
+        var tab = new TabViewModel(state);
+        workspace.Tabs.Add(tab);
+        if (ActiveWorkspace?.Id != workspace.Id) WorkspaceList.SelectedItem = workspace;
+        TabList.SelectedItem = tab;
+        TabList.ScrollIntoView(tab);
+        await ShowTabAsync(workspace, tab);
+    }
+
+    private async Task CloseTabAsync(WorkspaceViewModel workspace, TabViewModel tab)
+    {
+        if (!_closedTabs.TryGetValue(workspace.Id, out var stack))
+            _closedTabs[workspace.Id] = stack = new List<(string, string)>();
+        stack.Add((tab.Url, tab.Title));
+        var session = SessionFor(workspace);
+        if (session.Tabs.TryGetValue(tab.Id, out var view)) BrowserViews.Children.Remove(view);
+        session.CloseTab(tab.Id);
+        workspace.Tabs.Remove(tab);
+        if (_pending.TryGetValue(workspace.Id, out var pending))
+        {
+            pending.Tabs.RemoveAll(t => t.Id == tab.Id);
+            if (pending.Tabs.Count == 0)
+            {
+                var fresh = new BrowserTabState();
+                pending.Tabs.Add(fresh);
+                pending.ActiveTabId = fresh.Id;
+                workspace.Tabs.Add(new TabViewModel(fresh));
+            }
+            else if (pending.ActiveTabId == tab.Id) pending.ActiveTabId = pending.Tabs[^1].Id;
+        }
+        else _workspaces.CloseTab(workspace.Id, tab.Id);
+        // The model may have created a replacement tab; resync the view models.
+        SyncTabs(workspace);
+        var next = workspace.FindTab(workspace.Workspace.ActiveTabId ?? "")
+                   ?? workspace.Tabs.LastOrDefault();
+        TabList.SelectedItem = next;
+        if (next is not null) await ShowTabAsync(workspace, next);
+    }
+
+    private void SyncTabs(WorkspaceViewModel workspace)
+    {
+        var states = workspace.Workspace.Tabs;
+        foreach (var state in states.Where(s => workspace.FindTab(s.Id) is null))
+            workspace.Tabs.Add(new TabViewModel(state));
+        foreach (var vm in workspace.Tabs.Where(t => states.All(s => s.Id != t.Id)).ToList())
+            workspace.Tabs.Remove(vm);
+    }
+
+    private async Task ReopenClosedTabAsync(WorkspaceViewModel workspace)
+    {
+        if (_closedTabs.TryGetValue(workspace.Id, out var stack) && stack.Count > 0)
+        {
+            var (url, _) = stack[^1];
+            stack.RemoveAt(stack.Count - 1);
+            await AddTabAsync(workspace, url);
+        }
+    }
+
+    private void OnTabStateChanged(WorkspaceViewModel workspace, TabViewModel tab, BrowserTabView view)
+    {
+        tab.Title = view.CurrentTitle;
+        tab.Url = view.CurrentUrl;
+        if (!_pending.ContainsKey(workspace.Id))
+            _workspaces.UpdateTab(workspace.Id, tab.Id, view.CurrentUrl, view.CurrentTitle);
+        if (ActiveWorkspace?.Id == workspace.Id && ActiveTab?.Id == tab.Id) UpdateChrome();
+    }
+
+    // ----- Address bar and navigation -----
+
+    private BrowserTabView? ActiveView =>
+        ActiveWorkspace is { } w && ActiveTab is { } t &&
+        _sessions.TryGetValue(w.Id, out var s) && s.Tabs.TryGetValue(t.Id, out var v) ? v : null;
+
+    private void UpdateChrome()
+    {
+        var view = ActiveView;
+        BackButton.IsEnabled = view?.CanGoBack ?? false;
+        ForwardButton.IsEnabled = view?.CanGoForward ?? false;
+        if (!AddressBox.IsKeyboardFocused)
+            AddressBox.Text = view is null || view.CurrentUrl == "about:blank" ? "" : view.CurrentUrl;
+        Title = ActiveWorkspace is { } w
+            ? $"{ActiveTab?.Title ?? "MultiSpace Browser"} — {w.Name} · MultiSpace Browser"
+            : "MultiSpace Browser";
+    }
+
+    private void OnAddressKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || ActiveWorkspace is not { } workspace) return;
+        e.Handled = true;
+        var url = WebPolicy.ResolveAddressInput(AddressBox.Text,
+            _workspaces.Config.Settings.SearchEngine);
+        if (url is null) return;
+        Run(async () =>
+        {
+            if (ActiveTab is null) await AddTabAsync(workspace, url);
+            else
+            {
+                var view = ViewFor(workspace, ActiveTab);
+                if (!view.IsStarted) await ShowTabAsync(workspace, ActiveTab);
+                view.Navigate(url);
+                view.View.Focus();
+            }
+        });
+    }
+
+    private void OnAddressFocus(object sender, KeyboardFocusChangedEventArgs e) =>
+        Dispatcher.BeginInvoke(new Action(() => AddressBox.SelectAll()));
+
+    private void OnBack(object sender, RoutedEventArgs e) => ActiveView?.GoBack();
+    private void OnForward(object sender, RoutedEventArgs e) => ActiveView?.GoForward();
+    private void OnReload(object sender, RoutedEventArgs e) => ActiveView?.Reload();
 
     // ----- UI events -----
 
-    private static TabViewModel? TabOf(object sender) => (sender as FrameworkElement)?.DataContext as TabViewModel;
+    private static WorkspaceViewModel? WorkspaceOf(object sender) =>
+        (sender as FrameworkElement)?.DataContext as WorkspaceViewModel;
+    private static TabViewModel? TabOf(object sender) =>
+        (sender as FrameworkElement)?.DataContext as TabViewModel;
 
-    private void OnRename(object sender, RoutedEventArgs e) { if (TabOf(sender) is { } t) Run(() => { RenameAccount(t.Id); return Task.CompletedTask; }); }
-    private void OnCloseTab(object sender, RoutedEventArgs e) { if (TabOf(sender) is { } t) Run(() => CloseTabAsync(t)); }
-    private void OnRemove(object sender, RoutedEventArgs e) { if (TabOf(sender) is { } t) Run(() => RemoveAccountAsync(t.Id)); }
-    private void OnReload(object sender, RoutedEventArgs e) { if (TabOf(sender) is { } t && _views.TryGetValue(t.Id, out var v)) v.Reload(); }
-    private void OnTabHome(object sender, RoutedEventArgs e) { if (TabOf(sender) is { } t && _views.TryGetValue(t.Id, out var v)) v.GoHome(); }
-
-    private void OnHome(object sender, RoutedEventArgs e)
+    private void OnRenameWorkspace(object sender, RoutedEventArgs e)
+    { if (WorkspaceOf(sender) is { } w) Run(() => { RenameWorkspace(w.Id); return Task.CompletedTask; }); }
+    private void OnCloseWorkspace(object sender, RoutedEventArgs e)
+    { if (WorkspaceOf(sender) is { } w) Run(() => CloseWorkspaceAsync(w)); }
+    private void OnRemoveWorkspace(object sender, RoutedEventArgs e)
+    { if (WorkspaceOf(sender) is { } w) Run(() => RemoveWorkspaceAsync(w.Id)); }
+    private void OnCloseTab(object sender, RoutedEventArgs e)
     {
-        if (TabList.SelectedItem is TabViewModel t && _views.TryGetValue(t.Id, out var v)) v.GoHome();
+        if (ActiveWorkspace is { } w && TabOf(sender) is { } t) Run(() => CloseTabAsync(w, t));
+    }
+    private void OnReloadTab(object sender, RoutedEventArgs e)
+    {
+        if (ActiveWorkspace is { } w && TabOf(sender) is { } t &&
+            _sessions.TryGetValue(w.Id, out var s) && s.Tabs.TryGetValue(t.Id, out var v)) v.Reload();
+    }
+    private void OnDuplicateTab(object sender, RoutedEventArgs e)
+    {
+        if (ActiveWorkspace is { } w && TabOf(sender) is { } t) Run(() => AddTabAsync(w, t.Url));
     }
 
-    private void OnClosedAccounts(object sender, RoutedEventArgs e)
+    private void OnClosedWorkspaces(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = (UIElement)sender };
-        foreach (var account in _accounts.Config.Accounts.Where(a => !a.IsOpen))
+        foreach (var workspace in _workspaces.Config.Workspaces.Where(w => !w.IsOpen))
         {
-            var id = account.Id;
-            var item = new MenuItem { Header = account.Name.Replace("_", "__") };
+            var id = workspace.Id;
+            var item = new MenuItem { Header = workspace.Name.Replace("_", "__") };
             MenuItem Child(string header, Action action)
             {
                 var child = new MenuItem { Header = header };
                 child.Click += (_, _) => Run(() => { action(); return Task.CompletedTask; });
                 return child;
             }
-            item.Items.Add(Child("Reopen", () => Reopen(id)));
-            item.Items.Add(Child("Rename...", () => RenameAccount(id)));
-            item.Items.Add(Child("Remove account...", () => Run(() => RemoveAccountAsync(id))));
+            item.Items.Add(Child("Reopen", () => ReopenWorkspace(id)));
+            item.Items.Add(Child("Rename...", () => RenameWorkspace(id)));
+            item.Items.Add(Child("Remove workspace...", () => Run(() => RemoveWorkspaceAsync(id))));
             menu.Items.Add(item);
         }
-        if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "No closed accounts", IsEnabled = false });
+        if (menu.Items.Count == 0)
+            menu.Items.Add(new MenuItem { Header = "No closed workspaces", IsEnabled = false });
         menu.IsOpen = true;
     }
 
     private void OnSettings(object sender, RoutedEventArgs e) => Run(() =>
     {
-        var dialog = new SettingsWindow(_accounts) { Owner = this };
+        var dialog = new SettingsWindow(_workspaces) { Owner = this };
         if (dialog.ShowDialog() == true)
         {
-            ((App)Application.Current).ApplyTheme(_accounts.Config.Settings.Theme);
-            foreach (var view in _views.Values)
-            {
-                view.SetZoom(_accounts.Config.Settings.DefaultZoom);
-                view.SetColorScheme(_accounts.Config.Settings.Theme);
-            }
+            ((App)Application.Current).ApplyTheme(_workspaces.Config.Settings.Theme);
+            foreach (var session in _sessions.Values)
+                foreach (var view in session.Tabs.Values)
+                {
+                    view.SetZoom(_workspaces.Config.Settings.DefaultZoom);
+                    view.SetColorScheme(_workspaces.Config.Settings.Theme);
+                }
         }
         return Task.CompletedTask;
     });
-
-    private void OnAccelerator(string action, string fromAccountId)
-    {
-        if (_shuttingDown) return;
-        switch (action)
-        {
-            case "next": SelectRelativeTab(1); break;
-            case "previous": SelectRelativeTab(-1); break;
-            case "add": Run(AddAccountAsync); break;
-            case "close":
-                if (_model.Find(fromAccountId) is { } tab) Run(() => CloseTabAsync(tab));
-                break;
-            case "reload":
-                if (_views.TryGetValue(fromAccountId, out var view)) view.Reload();
-                break;
-        }
-    }
-
-    private void SelectRelativeTab(int delta)
-    {
-        if (_model.Tabs.Count == 0) return;
-        var current = TabList.SelectedItem is TabViewModel tab ? _model.Tabs.IndexOf(tab) : -1;
-        var next = ((current + delta) % _model.Tabs.Count + _model.Tabs.Count) % _model.Tabs.Count;
-        TabList.SelectedItem = _model.Tabs[next];
-        TabList.ScrollIntoView(_model.Tabs[next]);
-    }
-
-    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        // Same shortcuts as inside the web page, for when the tab bar has focus.
-        var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-        var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
-        var action = (ctrl, shift, e.Key) switch
-        {
-            (true, false, Key.Tab) => "next",
-            (true, true, Key.Tab) => "previous",
-            (true, false, Key.T) => "add",
-            (true, false, Key.W) => "close",
-            (true, false, Key.R) => "reload",
-            (false, false, Key.F5) => "reload",
-            _ => null,
-        };
-        if (action is null || TabList.SelectedItem is not TabViewModel tab) return;
-        e.Handled = true;
-        OnAccelerator(action, tab.Id);
-    }
 
     private void OnTabWheel(object sender, MouseWheelEventArgs e)
     {
@@ -357,6 +489,54 @@ public partial class MainWindow : Window
         return null;
     }
 
+    private void OnAccelerator(string action)
+    {
+        if (_shuttingDown || ActiveWorkspace is not { } workspace) return;
+        switch (action)
+        {
+            case "next-tab": SelectRelativeTab(1); break;
+            case "previous-tab": SelectRelativeTab(-1); break;
+            case "new-tab": Run(() => AddTabAsync(workspace, "about:blank")); break;
+            case "reopen-tab": Run(() => ReopenClosedTabAsync(workspace)); break;
+            case "close-tab":
+                if (ActiveTab is { } tab) Run(() => CloseTabAsync(workspace, tab));
+                break;
+            case "reload": ActiveView?.Reload(); break;
+            case "address": AddressBox.Focus(); break;
+        }
+    }
+
+    private void SelectRelativeTab(int delta)
+    {
+        if (ActiveWorkspace is not { } workspace || workspace.Tabs.Count == 0) return;
+        var current = ActiveTab is { } tab ? workspace.Tabs.IndexOf(tab) : -1;
+        var next = ((current + delta) % workspace.Tabs.Count + workspace.Tabs.Count) % workspace.Tabs.Count;
+        TabList.SelectedItem = workspace.Tabs[next];
+        TabList.ScrollIntoView(workspace.Tabs[next]);
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.OriginalSource is TextBox) return; // typing in the address bar
+        var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        var action = (ctrl, shift, e.Key) switch
+        {
+            (true, false, Key.Tab) => "next-tab",
+            (true, true, Key.Tab) => "previous-tab",
+            (true, false, Key.T) => "new-tab",
+            (true, true, Key.T) => "reopen-tab",
+            (true, false, Key.W) => "close-tab",
+            (true, false, Key.R) => "reload",
+            (true, false, Key.L) => "address",
+            (false, false, Key.F5) => "reload",
+            _ => null,
+        };
+        if (action is null) return;
+        e.Handled = true;
+        OnAccelerator(action);
+    }
+
     // ----- Shutdown -----
 
     protected override void OnClosing(CancelEventArgs e)
@@ -369,43 +549,42 @@ public partial class MainWindow : Window
         Run(ShutdownAsync);
     }
 
-    /// <summary>Waits for every browser to exit so that sessions reach the disk.</summary>
+    /// <summary>Waits for every workspace browser to exit so sessions reach the disk.</summary>
     private async Task ShutdownAsync()
     {
         try
         {
             Hide();
-            var tasks = _views.Values.Select(v => v.CloseAsync()).Concat(_closeTasks).ToList();
-            await Task.WhenAll(tasks);
-            foreach (var unsaved in _pending.Values.ToList()) _accounts.Discard(unsaved);
+            _workspaces.Save();
+            await Task.WhenAll(_sessions.Keys.ToList().Select(CloseSessionAsync));
+            foreach (var unsaved in _pending.Values.ToList()) _workspaces.Discard(unsaved);
             _pending.Clear();
         }
         finally
         {
             _readyToClose = true;
-            // Close cannot be called from inside the Closing event, which may still be on the stack.
             _ = Dispatcher.BeginInvoke(new Action(Close));
         }
     }
 
-    // ----- Helpers -----
-
     private void UpdateEmptyText() =>
-        EmptyText.Visibility = _model.Tabs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyText.Visibility = _model.Workspaces.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>Runs a UI action and reports failures instead of losing them.</summary>
     private async void Run(Func<Task> action)
     {
         try { await action(); }
         catch (Exception ex)
         {
             FileLog.Error("Action failed", ex);
-            MessageBox.Show("That did not work:\n\n" + ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("That did not work:\n\n" + ex.Message, Title,
+                MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
-    private void Inform(string text) => MessageBox.Show(this, text, Title, MessageBoxButton.OK, MessageBoxImage.Information);
+    private void Inform(string text) =>
+        MessageBox.Show(this, text, Title, MessageBoxButton.OK, MessageBoxImage.Information);
 
     private bool Ask(string text, MessageBoxImage image = MessageBoxImage.Question) =>
-        MessageBox.Show(this, text, Title, MessageBoxButton.YesNo, image, MessageBoxResult.No) == MessageBoxResult.Yes;
+        MessageBox.Show(this, text, Title, MessageBoxButton.YesNo, image, MessageBoxResult.No)
+        == MessageBoxResult.Yes;
 }

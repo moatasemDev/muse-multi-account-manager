@@ -6,17 +6,15 @@ using MuseMultiAccount.Views;
 namespace MuseMultiAccount.Services;
 
 /// <summary>
-/// Navigation, popup and permission rules for one account. Every popup it opens reuses the
-/// account's own environment, so a popup can never land in another account's session.
-/// The rules themselves live in <see cref="WebPolicy"/> (Core, unit-tested).
+/// Navigation, popup and permission rules for one workspace. Popups and new tabs reuse the
+/// workspace's own environment, so they can never land in another workspace's session.
 /// </summary>
-public sealed class WebViewPolicy(CoreWebView2Environment environment, Window? owner, double zoom)
+public sealed class WebViewPolicy(
+    CoreWebView2Environment environment, Window? owner, double zoom, Action<string> openTab)
 {
     private readonly List<PopupWindow> _popups = new();
 
     public IReadOnlyList<PopupWindow> Popups => _popups;
-
-    /// <summary>Raised after a popup browser exists (used by the isolation self-test).</summary>
     public event EventHandler<PopupWindow>? PopupOpened;
 
     public void Attach(CoreWebView2 core)
@@ -30,7 +28,6 @@ public sealed class WebViewPolicy(CoreWebView2Environment environment, Window? o
         core.PermissionRequested += OnPermissionRequested;
     }
 
-    /// <summary>Closes every popup of this account. Call before closing the account browser.</summary>
     public void CloseAllPopups()
     {
         foreach (var popup in _popups.ToList()) popup.Close();
@@ -41,7 +38,6 @@ public sealed class WebViewPolicy(CoreWebView2Environment environment, Window? o
     {
         if (WebPolicy.IsNavigationAllowed(e.Uri)) return;
         e.Cancel = true;
-        // A clicked mailto:/tel: link goes to the operating system; nothing else leaves the app.
         if (e.IsUserInitiated && WebPolicy.IsExternalProtocol(e.Uri))
         {
             try
@@ -51,10 +47,7 @@ public sealed class WebViewPolicy(CoreWebView2Environment environment, Window? o
             }
             catch (Exception ex) { FileLog.Error("Opening an external link failed", ex); }
         }
-        else
-        {
-            FileLog.Info("Blocked navigation to a non-web address");
-        }
+        else FileLog.Info("Blocked navigation to a non-web address");
     }
 
     private async void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
@@ -63,6 +56,15 @@ public sealed class WebViewPolicy(CoreWebView2Environment environment, Window? o
         {
             e.Handled = true;
             FileLog.Info("Blocked a popup to a non-web address");
+            return;
+        }
+        // Plain target=_blank links become a tab in this workspace. A window.open with
+        // size/position is an auth-style popup and keeps its opener relationship.
+        var features = e.WindowFeatures;
+        if (!features.HasSize && !features.HasPosition)
+        {
+            e.Handled = true;
+            openTab(e.Uri);
             return;
         }
         var deferral = e.GetDeferral();
@@ -74,32 +76,52 @@ public sealed class WebViewPolicy(CoreWebView2Environment environment, Window? o
             popup.Show();
             if (await popup.InitializeAsync() && popup.Core is { } core)
             {
-                e.NewWindow = core; // same environment, same profile, un-navigated
+                e.NewWindow = core;
                 PopupOpened?.Invoke(this, popup);
             }
-            else
-            {
-                e.Handled = true;
-            }
+            else e.Handled = true;
         }
         catch (Exception ex)
         {
             FileLog.Error("Opening a popup failed", ex);
             e.Handled = true;
         }
-        finally
-        {
-            deferral.Complete();
-        }
+        finally { deferral.Complete(); }
     }
 
-    private static void OnPermissionRequested(object? sender, CoreWebView2PermissionRequestedEventArgs e)
+    private void OnPermissionRequested(object? sender, CoreWebView2PermissionRequestedEventArgs e)
     {
-        // Never saved in the profile: a denial today must not silently block Muse tomorrow.
-        e.SavesInProfile = false;
-        var allowed = WebPolicy.IsPermissionAllowed(e.PermissionKind.ToString(), e.Uri);
-        e.State = allowed ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+        var kind = e.PermissionKind.ToString();
         var host = Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) ? uri.Host : "unknown";
-        FileLog.Info($"Permission {e.PermissionKind} for {host}: {(allowed ? "allowed" : "denied")}");
+        if (!WebPolicy.ShouldPromptForPermission(kind, e.Uri))
+        {
+            e.SavesInProfile = false;
+            e.State = CoreWebView2PermissionState.Deny;
+            FileLog.Info($"Permission {kind} for {host}: denied");
+            return;
+        }
+        if (kind is "Autoplay" or "PersistentStorage")
+        {
+            e.SavesInProfile = false;
+            e.State = CoreWebView2PermissionState.Allow;
+            return;
+        }
+        var label = kind switch
+        {
+            "Microphone" => "use your microphone",
+            "Camera" => "use your camera",
+            "ClipboardRead" => "read your clipboard",
+            "Notifications" => "send notifications",
+            "Geolocation" => "know your location",
+            "MultipleAutomaticDownloads" => "download multiple files",
+            _ => "use " + kind,
+        };
+        var answer = MessageBox.Show(owner,
+            $"Allow {host} to {label}?\n\nThis choice is remembered for this workspace only.",
+            "Site permission", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        e.SavesInProfile = true; // remembered in this workspace profile, resettable in settings
+        e.State = answer == MessageBoxResult.Yes
+            ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+        FileLog.Info($"Permission {kind} for {host}: {e.State}");
     }
 }

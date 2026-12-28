@@ -24,17 +24,17 @@ void Link(string path, string target)
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new LinkUnavailable(); }
 }
 string ConfigPath(string d) => Path.Combine(d, "config", "accounts.json");
-AccountManager Open(string d) => new(new ConfigurationService(ConfigPath(d)), Path.Combine(d, "profiles"));
-MuseAccount Add(AccountManager m) { var a = m.CreatePending(); m.Commit(a); return a; }
+WorkspaceManager Open(string d) => new(new ConfigurationService(ConfigPath(d)), Path.Combine(d, "profiles"));
+Workspace Add(WorkspaceManager m) { var a = m.CreatePending(); m.Commit(a); return a; }
 // Stands in for data a browser would write; no real session data is involved.
-void FakeData(AccountManager m, MuseAccount a, string text) => File.WriteAllText(Path.Combine(m.Profiles.GetPath(a.Id), "fake.dat"), text);
-string ReadFake(AccountManager m, MuseAccount a) => File.ReadAllText(Path.Combine(m.Profiles.GetPath(a.Id), "fake.dat"));
+void FakeData(WorkspaceManager m, Workspace a, string text) => File.WriteAllText(Path.Combine(m.Profiles.GetPath(a.Id), "fake.dat"), text);
+string ReadFake(WorkspaceManager m, Workspace a) => File.ReadAllText(Path.Combine(m.Profiles.GetPath(a.Id), "fake.dat"));
 
 Test("account creation makes its own folder and default name", d =>
 {
     var m = Open(d);
     var a = Add(m); var b = Add(m);
-    Check(a.Name == "Muse 1" && b.Name == "Muse 2", "names");
+    Check(a.Name == "Workspace 1" && b.Name == "Workspace 2", "names");
     Check(m.Profiles.GetPath(a.Id) != m.Profiles.GetPath(b.Id), "shared folder");
     Check(m.Profiles.Exists(a.Id) && m.Profiles.Exists(b.Id), "missing folder");
 });
@@ -48,16 +48,16 @@ Test("default name fills gaps and skips pending accounts", d =>
     var m = Open(d);
     var a = Add(m); Add(m);
     m.Remove(a.Id);
-    Check(m.CreatePending().Name == "Muse 1", "gap");
-    Check(m.CreatePending().Name == "Muse 3", "pending");
+    Check(m.CreatePending().Name == "Workspace 1", "gap");
+    Check(m.CreatePending().Name == "Workspace 3", "pending");
 });
 Test("rename trims, rejects empty, limits length", d =>
 {
     var m = Open(d); var a = Add(m);
-    Check(!m.Rename(a.Id, "  \t ") && a.Name == "Muse 1", "empty accepted");
+    Check(!m.Rename(a.Id, "  \t ") && a.Name == "Workspace 1", "empty accepted");
     Check(m.Rename(a.Id, "  Work\n ") && a.Name == "Work", "trim");
     m.Rename(a.Id, new string('x', 100));
-    Check(a.Name.Length == AccountManager.MaxNameLength, "length");
+    Check(a.Name.Length == WorkspaceManager.MaxNameLength, "length");
 });
 Test("configuration round trip keeps only metadata", d =>
 {
@@ -82,7 +82,7 @@ Test("corrupt configuration and backup keep profiles, which can be recovered", d
     var m = Open(d); var a = Add(m); var b = Add(m); FakeData(m, a, "A");
     File.WriteAllText(ConfigPath(d), "garbage"); File.WriteAllText(ConfigPath(d) + ".bak", "garbage");
     var again = Open(d);
-    Check(again.LoadStatus == ConfigLoadStatus.Corrupted && again.Config.Accounts.Count == 0, "status");
+    Check(again.LoadStatus == ConfigLoadStatus.Corrupted && again.Config.Workspaces.Count == 0, "status");
     Check(again.Profiles.Exists(a.Id) && again.Profiles.Exists(b.Id), "profile deleted");
     Check(again.CountRecoverable() == 2 && again.RecoverProfiles() == 2, "recovery");
     Check(ReadFake(again, again.Find(a.Id)) == "A", "data changed");
@@ -93,7 +93,7 @@ Test("duplicate or unsafe ids make the file invalid", d =>
     var service = new ConfigurationService(ConfigPath(d));
     foreach (var bad in new[] { a.Id, "account-../../x" })
     {
-        var cfg = new AppConfig { Accounts = { new MuseAccount { Id = a.Id, Name = "1" }, new MuseAccount { Id = bad, Name = "2" } } };
+        var cfg = new AppConfig { Workspaces = { new Workspace { Id = a.Id, Name = "1" }, new Workspace { Id = bad, Name = "2" } } };
         service.Save(cfg);
         File.Delete(ConfigPath(d) + ".bak");
         Check(service.Load().Status == ConfigLoadStatus.Corrupted, "accepted " + bad);
@@ -126,26 +126,26 @@ Test("removing one account leaves the other intact", d =>
     FakeData(m, a, "A"); FakeData(m, b, "B");
     Check(m.Remove(a.Id), "not deleted");
     Check(!m.Profiles.Exists(a.Id) && ReadFake(m, b) == "B", "wrong profile");
-    Check(Open(d).Config.Accounts.Single().Id == b.Id, "config");
+    Check(Open(d).Config.Workspaces.Single().Id == b.Id, "config");
 });
 Test("closing a tab keeps data", d =>
 {
     var m = Open(d); var a = Add(m); FakeData(m, a, "A"); m.SetOpen(a.Id, false);
-    Check(ReadFake(m, a) == "A" && Open(d).Config.Accounts.Count == 1, "lost");
+    Check(ReadFake(m, a) == "A" && Open(d).Config.Workspaces.Count == 1, "lost");
 });
 Test("a saved account cannot be discarded; a failed new one is not saved", d =>
 {
     var m = Open(d); var a = Add(m);
     Throws<InvalidOperationException>(() => m.Discard(a));
     var pending = m.CreatePending(); m.Discard(pending);
-    Check(!m.Profiles.Exists(pending.Id) && Open(d).Config.Accounts.Count == 1, "leftover");
+    Check(!m.Profiles.Exists(pending.Id) && Open(d).Config.Workspaces.Count == 1, "leftover");
 });
 Test("interrupted removal is finished at next start", d =>
 {
     var m = Open(d); var a = Add(m); var b = Add(m);
     m.Profiles.MarkForDeletion(a.Id);
     var again = Open(d);
-    Check(!again.Profiles.Exists(a.Id) && again.Config.Accounts.Single().Id == b.Id, "not finished");
+    Check(!again.Profiles.Exists(a.Id) && again.Config.Workspaces.Single().Id == b.Id, "not finished");
 });
 Test("deletion does not follow links out of the profile", d =>
 {
@@ -197,7 +197,7 @@ Test("purging a leftover deleting folder keeps the live profile", d =>
     m.Profiles.PurgePending();
     Check(!Directory.Exists(trash), "leftover kept");
     Check(ReadFake(m, a) == "A", "live profile was deleted with the leftover");
-    Check(Open(d).Config.Accounts.Single().Id == a.Id, "config");
+    Check(Open(d).Config.Workspaces.Single().Id == a.Id, "config");
 });
 Test("purging finishes a deletion interrupted after the rename", d =>
 {
@@ -225,6 +225,55 @@ Test("device permissions are for Muse origins only", _ =>
     Check(!WebPolicy.IsPermissionAllowed("Microphone", "http://muse.ai"), "plain http");
     Check(!WebPolicy.IsPermissionAllowed("Geolocation", "https://muse.ai"), "geolocation");
     Check(!WebPolicy.IsPermissionAllowed("FileReadWrite", "https://muse.ai"), "file access");
+});
+
+Test("version 1 accounts migrate to workspaces keeping id and profile folder", d =>
+{
+    Directory.CreateDirectory(Path.Combine(d, "config"));
+    var legacyId = ProfileStorageService.NewLegacyId();
+    var profiles = Path.Combine(d, "profiles");
+    Directory.CreateDirectory(Path.Combine(profiles, legacyId));
+    File.WriteAllText(Path.Combine(profiles, legacyId, "fake.dat"), "session");
+    File.WriteAllText(ConfigPath(d),
+        "{\"Version\":1,\"Settings\":{\"Theme\":\"Dark\",\"DefaultZoom\":1.0,\"ProfilesRoot\":null}," +
+        "\"Accounts\":[{\"Id\":\"" + legacyId + "\",\"Name\":\"Muse 1\",\"CreatedUtc\":\"2026-12-28T00:00:00Z\",\"LastOpenedUtc\":null,\"IsOpen\":true}]," +
+        "\"ActiveAccountId\":\"" + legacyId + "\"}");
+    var m = Open(d);
+    Check(m.LoadStatus == ConfigLoadStatus.Migrated, m.LoadStatus.ToString());
+    var w = m.Config.Workspaces.Single();
+    Check(w.Id == legacyId && w.Name == "Muse 1", "identity changed");
+    Check(File.ReadAllText(Path.Combine(m.Profiles.GetPath(w.Id), "fake.dat")) == "session", "profile moved");
+    Check(w.Tabs.Single().Url == "https://muse.ai/", "tab");
+    Check(Open(d).LoadStatus == ConfigLoadStatus.Ok, "migration not persisted");
+});
+Test("tabs are added, restored and closed without losing the workspace", d =>
+{
+    var m = Open(d); var w = Add(m);
+    var tab = m.AddTab(w.Id, "https://chatgpt.com/", "ChatGPT");
+    m.UpdateTab(w.Id, tab.Id, "https://chatgpt.com/c/1", "Chat");
+    var again = Open(d).Find(w.Id);
+    Check(again.Tabs.Count == 2 && again.ActiveTabId == tab.Id, "restore");
+    Check(again.Tabs[1].Url == "https://chatgpt.com/c/1" && again.Tabs[1].Title == "Chat", "tab state");
+    m.CloseTab(w.Id, tab.Id);
+    Check(Open(d).Find(w.Id).Tabs.Count == 1, "close");
+    m.CloseTab(w.Id, m.Find(w.Id).Tabs[0].Id);
+    Check(m.Find(w.Id).Tabs.Count == 1, "last tab replaced with a fresh one");
+});
+Test("address input resolves urls, bare hosts and searches", _ =>
+{
+    Check(WebPolicy.ResolveAddressInput("https://claude.ai/chat", "DuckDuckGo") == "https://claude.ai/chat", "full url");
+    Check(WebPolicy.ResolveAddressInput("github.com/login", "DuckDuckGo") == "https://github.com/login", "bare host");
+    Check(WebPolicy.ResolveAddressInput("hello world", "DuckDuckGo") == "https://duckduckgo.com/?q=hello%20world", "search");
+    Check(WebPolicy.ResolveAddressInput("hello", "Google") == "https://www.google.com/search?q=hello", "google");
+    Check(WebPolicy.ResolveAddressInput("  ", "Bing") is null, "empty");
+    Check(WebPolicy.ResolveAddressInput("localhost:8080", "Bing")!.Contains("bing.com"), "no dot means search");
+});
+Test("history is per workspace and capped without duplicates", d =>
+{
+    var m = Open(d); var a = Add(m); var b = Add(m);
+    m.RecordHistory(a.Id, "https://example.com/", "Example");
+    m.RecordHistory(a.Id, "https://example.com/", "Example again");
+    Check(m.Find(a.Id).History.Count == 1 && m.Find(b.Id).History.Count == 0, "isolation");
 });
 
 Directory.Delete(sandbox, recursive: true);

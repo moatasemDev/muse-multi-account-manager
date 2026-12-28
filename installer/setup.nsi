@@ -1,7 +1,7 @@
 ; Per-user installer, no administrator rights. Build: makensis /DSOURCE=<publish folder> /DOUTFILE=<setup.exe> setup.nsi
 Unicode true
 !include LogicLib.nsh
-!define NAME "Muse Multi-Account Manager"
+!define NAME "MultiSpace Browser"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MuseMultiAccountManager"
 !define WV2 "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 Name "${NAME}"
@@ -35,7 +35,7 @@ Section
   CreateShortcut "$SMPROGRAMS\${NAME}\Isolation self-test.lnk" "$INSTDIR\MuseMultiAccount.exe" "--selftest"
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\MuseMultiAccount.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "${NAME}"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.1.0"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
 
   ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\${WV2}" "pv"

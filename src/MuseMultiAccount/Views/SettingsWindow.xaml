@@ -11,14 +11,22 @@
     </ComboBox>
     <TextBlock Text="Default zoom"/>
     <ComboBox x:Name="ZoomBox" Margin="0,4,0,12"/>
-    <TextBlock Text="Account profile storage"/>
+    <TextBlock Text="Search engine (address bar)"/>
+    <ComboBox x:Name="SearchBox" Margin="0,4,0,12">
+      <ComboBoxItem Content="DuckDuckGo"/>
+      <ComboBoxItem Content="Google"/>
+      <ComboBoxItem Content="Bing"/>
+    </ComboBox>
+    <CheckBox x:Name="AutofillBox" Margin="0,0,0,12"
+              Content="Offer to save passwords and autofill (stored inside each workspace profile)"/>
+    <TextBlock Text="Workspace profile storage"/>
     <TextBox x:Name="LocationBox" IsReadOnly="True" Margin="0,4,0,4"/>
     <StackPanel Orientation="Horizontal">
       <Button x:Name="ChangeButton" Content="Change..." Padding="10,2" Click="OnChangeLocation"/>
       <Button Content="Open data folder" Padding="10,2" Margin="8,0,0,0" Click="OnOpenFolder"/>
     </StackPanel>
     <TextBlock x:Name="LocationNote" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="Gray"/>
-    <TextBlock Margin="0,12,0,0" Text="Removing an account always asks for confirmation." Foreground="Gray"/>
+    <TextBlock Margin="0,12,0,0" Text="Removing a workspace always asks for confirmation. Sessions are never cleared without your consent." Foreground="Gray"/>
     <TextBlock x:Name="VersionText" Margin="0,8,0,0" Foreground="Gray" TextWrapping="Wrap"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
       <Button Content="Save" IsDefault="True" Width="80" Click="OnSave"/>

@@ -20,12 +20,13 @@ public sealed partial class ProfileStorageService
             throw new ArgumentException("A drive root cannot hold profiles.", nameof(root));
     }
 
-    [GeneratedRegex(@"\Aaccount-[0-9a-f]{32}\z")]
+    [GeneratedRegex(@"\A(account|workspace)-[0-9a-f]{32}\z")]
     private static partial Regex IdPattern();
 
     public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
 
-    public static string NewId() => "account-" + Guid.NewGuid().ToString("N");
+    public static string NewId() => "workspace-" + Guid.NewGuid().ToString("N");
+    public static string NewLegacyId() => "account-" + Guid.NewGuid().ToString("N");
 
     public string GetPath(string id)
     {

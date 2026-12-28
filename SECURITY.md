@@ -1,7 +1,7 @@
-# Security and session isolation
+# Security and session isolation — MultiSpace Browser
 
 ## How accounts are separated
-For each account the app calls `CoreWebView2Environment.CreateAsync(null, profiles\account-<id>, options)` and passes that environment to `EnsureCoreWebView2Async` of that account's own control. A different user data folder means a separate browser process with its own cookies, localStorage, IndexedDB, cache and service workers. Nothing is shared or copied.
+For each workspace the app calls `CoreWebView2Environment.CreateAsync(null, profiles\<workspace-id>, options)` and passes that environment to `EnsureCoreWebView2Async` of that workspace's own tabs. A different user data folder means a separate browser process with its own cookies, localStorage, IndexedDB, cache and service workers. Nothing is shared or copied.
 
 Safeguards:
 - Windows single sign-on into web pages is off.
@@ -9,9 +9,9 @@ Safeguards:
 - One running instance per Windows user.
 
 ## Popups, navigation, permissions
-- `window.open` / target=_blank popups are created by the app on the SAME environment as their account tab, in a window that always shows the address. Closing the account closes its popups. A popup can never land in another account's session.
+- target=_blank links open as a tab in the same workspace. Auth-style `window.open` popups are created by the app on the SAME environment as their workspace, in a window that always shows the address. Closing the workspace closes its popups. A popup or tab can never land in another workspace's session.
 - Navigation is limited to http/https (plus about:blank/blob/data). file: and custom schemes are refused; a clicked mailto:/tel: link is handed to Windows.
-- Microphone, camera, clipboard-read, notifications, autoplay and persistent storage are allowed for muse.ai origins only (voice calls, pasting). Everything else, and every other site, is denied. Decisions are not saved in the profile, so a denial never becomes permanent.
+- Microphone, camera, clipboard-read, notifications, geolocation and multiple downloads prompt the user per site; the decision is remembered in that workspace profile only. Autoplay and persistent storage are allowed; everything else is denied.
 
 ## Lifecycle
 - A browser starts when its tab is first selected. At most one per account.

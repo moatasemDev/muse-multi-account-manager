@@ -10,15 +10,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 dotnet publish src/MuseMultiAccount -c Release -r win-x64 --self-contained true -o dist/app
 if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
-tar -a -c -f dist/MuseMultiAccountManager-portable-x64.zip -C dist/app .
+tar -a -c -f dist/MultiSpaceBrowser-portable-x64.zip -C dist/app .
 if ($LASTEXITCODE -ne 0) { throw 'Portable zip failed.' }
 # Single-file portable EXE (native WebView2 loader is extracted at first run).
 dotnet publish src/MuseMultiAccount -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist/single
 if ($LASTEXITCODE -ne 0) { throw 'Single-file publish failed.' }
-Copy-Item dist/single/MuseMultiAccount.exe dist/MuseMultiAccountManager-portable-x64.exe
+Copy-Item dist/single/MuseMultiAccount.exe dist/MultiSpaceBrowser-portable-x64.exe
 $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
 if (Test-Path $nsis) {
-    & $nsis "/DSOURCE=$PSScriptRoot\dist\app" "/DOUTFILE=$PSScriptRoot\dist\MuseMultiAccountManager-Setup.exe" "/DICON=$PSScriptRoot\src\MuseMultiAccount\app.ico" installer/setup.nsi
+    & $nsis "/DSOURCE=$PSScriptRoot\dist\app" "/DOUTFILE=$PSScriptRoot\dist\MultiSpaceBrowser-Setup.exe" "/DICON=$PSScriptRoot\src\MuseMultiAccount\app.ico" installer/setup.nsi
     if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
 } else {
     Write-Host 'NSIS not found: installer skipped. The portable builds are ready.'

@@ -18,7 +18,7 @@ public partial class App : Application
             FileLog.Error("Unhandled UI exception", args.Exception);
             MessageBox.Show("Something went wrong:\n\n" + args.Exception.Message +
                 "\n\nDetails are in the log folder (Settings > Open data folder).",
-                "Muse Multi-Account Manager", MessageBoxButton.OK, MessageBoxImage.Error);
+                "MultiSpace Browser", MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
         };
         WebViewEnvironmentManager.ClearOverrides();
@@ -26,7 +26,7 @@ public partial class App : Application
         if (!WebViewEnvironmentManager.IsRuntimeInstalled())
         {
             var answer = MessageBox.Show(
-                "The Microsoft Edge WebView2 Runtime is not installed. The app needs it to show Muse.\n\n" +
+                "The Microsoft Edge WebView2 Runtime is not installed. The app needs it to show web pages.\n\n" +
                 "Open Microsoft's download page now?", "WebView2 Runtime missing",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (answer == MessageBoxResult.Yes)
@@ -59,14 +59,14 @@ public partial class App : Application
         }
         if (!isFirst)
         {
-            MessageBox.Show("Muse Multi-Account Manager is already running.", "Muse Multi-Account Manager");
+            MessageBox.Show("MultiSpace Browser is already running.", "MultiSpace Browser");
             Shutdown();
             return;
         }
 
         try
         {
-            var accounts = new AccountManager(new ConfigurationService(AppPaths.ConfigFile), AppPaths.Profiles);
+            var accounts = new WorkspaceManager(new ConfigurationService(AppPaths.ConfigFile), AppPaths.Profiles);
             ApplyTheme(accounts.Config.Settings.Theme);
             var window = new MainWindow(accounts);
             MainWindow = window;
@@ -77,7 +77,7 @@ public partial class App : Application
             FileLog.Error("Startup failed", ex);
             MessageBox.Show("The app could not open its data:\n\n" + ex.Message +
                 "\n\nNothing was deleted. Check that the folder is available, then start the app again.\n" + AppPaths.Base,
-                "Muse Multi-Account Manager", MessageBoxButton.OK, MessageBoxImage.Error);
+                "MultiSpace Browser", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
     }

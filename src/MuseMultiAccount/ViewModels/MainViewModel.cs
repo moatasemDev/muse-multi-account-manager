@@ -4,40 +4,65 @@ using MuseMultiAccount.Core;
 
 namespace MuseMultiAccount.ViewModels;
 
-public sealed class TabViewModel(string id, string name) : INotifyPropertyChanged
+public abstract class Observable : INotifyPropertyChanged
 {
-    private string _name = name;
+    public event PropertyChangedEventHandler? PropertyChanged;
+    protected void Raise(string property) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+}
+
+public sealed class TabViewModel(BrowserTabState state) : Observable
+{
+    public BrowserTabState State { get; } = state;
+    public string Id => State.Id;
     private bool _isLoaded;
+    public bool IsLoaded { get => _isLoaded; set { _isLoaded = value; Raise(nameof(IsLoaded)); } }
+    public string Title
+    {
+        get => State.Title;
+        set { State.Title = value; Raise(nameof(Title)); }
+    }
+    public string Url
+    {
+        get => State.Url;
+        set { State.Url = value; Raise(nameof(Url)); }
+    }
+    public void Refresh() { Raise(nameof(Title)); Raise(nameof(Url)); }
+}
 
-    public string Id { get; } = id;
-
+public sealed class WorkspaceViewModel(Workspace workspace) : Observable
+{
+    public Workspace Workspace { get; } = workspace;
+    public string Id => Workspace.Id;
+    public ObservableCollection<TabViewModel> Tabs { get; } = new();
     public string Name
     {
-        get => _name;
-        set { _name = value; Raise(nameof(Name)); }
+        get => Workspace.Name;
+        set { Workspace.Name = value; Raise(nameof(Name)); }
     }
-
-    /// <summary>True while this account has a browser running.</summary>
-    public bool IsLoaded
-    {
-        get => _isLoaded;
-        set { _isLoaded = value; Raise(nameof(IsLoaded)); }
-    }
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-    private void Raise(string property) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+    public string Color => Workspace.Color;
+    public string Icon => Workspace.Icon;
+    public void Refresh() { Raise(nameof(Name)); Raise(nameof(Color)); Raise(nameof(Icon)); }
+    public TabViewModel? FindTab(string id) => Tabs.FirstOrDefault(t => t.Id == id);
 }
 
 public sealed class MainViewModel
 {
-    public ObservableCollection<TabViewModel> Tabs { get; } = new();
+    public ObservableCollection<WorkspaceViewModel> Workspaces { get; } = new();
 
-    public void Load(IEnumerable<MuseAccount> accounts)
+    public WorkspaceViewModel Add(Workspace workspace)
     {
-        Tabs.Clear();
-        foreach (var account in accounts.Where(a => a.IsOpen))
-            Tabs.Add(new TabViewModel(account.Id, account.Name));
+        var vm = new WorkspaceViewModel(workspace);
+        foreach (var tab in workspace.Tabs) vm.Tabs.Add(new TabViewModel(tab));
+        Workspaces.Add(vm);
+        return vm;
     }
 
-    public TabViewModel? Find(string id) => Tabs.FirstOrDefault(t => t.Id == id);
+    public void Load(IEnumerable<Workspace> workspaces)
+    {
+        Workspaces.Clear();
+        foreach (var workspace in workspaces.Where(w => w.IsOpen)) Add(workspace);
+    }
+
+    public WorkspaceViewModel? Find(string id) => Workspaces.FirstOrDefault(w => w.Id == id);
 }
