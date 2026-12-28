@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/MuseMultiAccount.Core/MuseMultiAccount.Core.csproj" />
+  <Project Path="src/MuseMultiAccount/MuseMultiAccount.csproj" />
+  <Project Path="tests/MuseMultiAccount.Tests/MuseMultiAccount.Tests.csproj" />
+</Solution>

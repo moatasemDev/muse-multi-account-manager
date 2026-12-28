@@ -1,0 +1,66 @@
+<Window x:Class="MuseMultiAccount.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Muse Multi-Account Manager" Width="1200" Height="800" MinWidth="640" MinHeight="420"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource WindowBrush}">
+  <DockPanel>
+    <DockPanel DockPanel.Dock="Top" Background="{DynamicResource BarBrush}">
+      <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Settings" Margin="4" Click="OnSettings"/>
+      <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Closed accounts" Margin="4" Click="OnClosedAccounts"/>
+      <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Muse Home" Margin="4" Click="OnHome"/>
+      <TextBlock Text="Muse Multi-Account Manager" Foreground="{DynamicResource TextBrush}" FontWeight="SemiBold"
+                 FontSize="14" VerticalAlignment="Center" Margin="14,0"/>
+    </DockPanel>
+
+    <DockPanel DockPanel.Dock="Top" Background="{DynamicResource BarBrush}">
+      <Button x:Name="AddButton" DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="+" FontSize="20"
+              Padding="14,2" Margin="6,2" ToolTip="Add account" Click="OnAdd"/>
+      <ListBox x:Name="TabList" ItemsSource="{Binding Tabs}" ItemContainerStyle="{StaticResource TabItemStyle}"
+               Background="Transparent" BorderThickness="0" Padding="8,4,0,0"
+               ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+               SelectionChanged="OnTabSelected" PreviewMouseWheel="OnTabWheel">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <DockPanel Background="Transparent">
+              <DockPanel.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Header="Rename..." Click="OnRename"/>
+                  <MenuItem Header="Open Muse Home" Click="OnTabHome"/>
+                  <MenuItem Header="Reload" Click="OnReload"/>
+                  <Separator/>
+                  <MenuItem Header="Close tab (keeps sign-in)" Click="OnCloseTab"/>
+                  <MenuItem Header="Remove account..." Click="OnRemove"/>
+                </ContextMenu>
+              </DockPanel.ContextMenu>
+              <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="✕" Padding="6,1" Margin="10,0,0,0"
+                      ToolTip="Close tab (keeps sign-in)" Click="OnCloseTab"/>
+              <Ellipse Width="7" Height="7" Margin="0,0,8,0" VerticalAlignment="Center">
+                <Ellipse.Style>
+                  <Style TargetType="Ellipse">
+                    <Setter Property="Fill" Value="{DynamicResource MutedBrush}"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsLoaded}" Value="True">
+                        <Setter Property="Fill" Value="{DynamicResource AccentBrush}"/>
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Ellipse.Style>
+              </Ellipse>
+              <TextBlock Text="{Binding Name}" MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            </DockPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+
+    <Grid>
+      <TextBlock x:Name="EmptyText" Text="No open accounts. Press + to add one, or reopen one from Closed accounts."
+                 Foreground="{DynamicResource MutedBrush}" FontSize="15" TextWrapping="Wrap" Margin="40"
+                 VerticalAlignment="Center" HorizontalAlignment="Center"/>
+      <Grid x:Name="BrowserViews"/>
+    </Grid>
+  </DockPanel>
+</Window>

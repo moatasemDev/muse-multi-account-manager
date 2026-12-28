@@ -1,0 +1,55 @@
+name: build
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: choco install nsis -y --no-progress
+      - name: Unit tests, publish and package
+        shell: cmd
+        run: call build.cmd
+      - name: WebView2 isolation self-test (folder build)
+        shell: cmd
+        timeout-minutes: 5
+        run: |
+          start /wait "" dist\app\MuseMultiAccount.exe --selftest --exit
+          if errorlevel 1 exit /b 1
+          copy /y "%LOCALAPPDATA%\MuseMultiAccountManager\selftest\selftest-report.txt" dist\selftest-folder.txt
+      - name: WebView2 isolation self-test (single-file portable EXE)
+        shell: cmd
+        timeout-minutes: 5
+        run: |
+          start /wait "" dist\MuseMultiAccountManager-portable-x64.exe --selftest --exit
+          if errorlevel 1 exit /b 1
+          copy /y "%LOCALAPPDATA%\MuseMultiAccountManager\selftest\selftest-report.txt" dist\selftest-single-file.txt
+      - name: Show self-test reports
+        if: always()
+        shell: cmd
+        run: |
+          type dist\selftest-folder.txt
+          type dist\selftest-single-file.txt
+      - name: Refresh SHA256 sums (reports included)
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Where-Object Name -ne 'SHA256SUMS.txt' | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MuseMultiAccountManager
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.txt
