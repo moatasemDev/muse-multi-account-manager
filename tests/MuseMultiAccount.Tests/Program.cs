@@ -301,8 +301,9 @@ Test("download names are sanitised and never overwrite", _ =>
     Check(DownloadNaming.Sanitize("../../etc/passwd") == "passwd", "traversal");
     Check(DownloadNaming.Sanitize("a<b>:c?.pdf") == "a_b__c_.pdf", "invalid chars");
     Check(DownloadNaming.Sanitize("") == "download", "empty");
-    var taken = new HashSet<string> { "/dl/file.pdf", "/dl/file (1).pdf" };
-    Check(DownloadNaming.UniquePath("/dl", "file.pdf", taken.Contains) == "/dl/file (2).pdf", "unique");
+    var dir = Path.Combine(Path.GetTempPath(), "dl");
+    var taken = new HashSet<string> { Path.Combine(dir, "file.pdf"), Path.Combine(dir, "file (1).pdf") };
+    Check(DownloadNaming.UniquePath(dir, "file.pdf", taken.Contains) == Path.Combine(dir, "file (2).pdf"), "unique");
     Check(DownloadNaming.FolderName("Work / Client") == "Work _ Client", "folder");
 });
 Test("clearing history leaves bookmarks and tabs", d =>

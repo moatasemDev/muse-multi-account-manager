@@ -22,6 +22,7 @@ jobs:
         shell: cmd
         timeout-minutes: 5
         run: |
+          if not exist dist\app\MuseMultiAccount.exe (echo build missing & exit /b 1)
           start /wait "" dist\app\MuseMultiAccount.exe --selftest --exit
           set ERR=%ERRORLEVEL%
           copy /y "%LOCALAPPDATA%\MuseMultiAccountManager\selftest\selftest-report.txt" dist\selftest-folder.txt
@@ -32,6 +33,7 @@ jobs:
         shell: cmd
         timeout-minutes: 5
         run: |
+          if not exist dist\MultiSpaceBrowser-portable-x64.exe (echo build missing & exit /b 1)
           start /wait "" dist\MultiSpaceBrowser-portable-x64.exe --selftest --exit
           set ERR=%ERRORLEVEL%
           copy /y "%LOCALAPPDATA%\MuseMultiAccountManager\selftest\selftest-report.txt" dist\selftest-single-file.txt
