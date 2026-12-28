@@ -27,12 +27,14 @@ Section
   File /r "${SOURCE}\*.*"
   ; Verify the staged payload before touching the current install.
   ${Unless} ${FileExists} "$0\MuseMultiAccount.exe"
+    SetOutPath "$TEMP"
     RMDir /r "$0"
     MessageBox MB_ICONEXCLAMATION "The new files could not be verified. Your current version was not changed." /SD IDOK
     Abort
   ${EndUnless}
   ; CI fault-injection hook: simulate a failure after staging/copy has begun.
   ${If} ${FileExists} "$TEMP\multispace-fail-update"
+    SetOutPath "$TEMP"
     RMDir /r "$0"
     MessageBox MB_ICONEXCLAMATION "Update failed during staging (injected). Your current version was not changed." /SD IDOK
     Abort
@@ -42,6 +44,7 @@ Section
     ClearErrors
     Rename "$INSTDIR" "$1"
     ${If} ${Errors}
+      SetOutPath "$TEMP"
       RMDir /r "$0"
       MessageBox MB_ICONEXCLAMATION "Close ${NAME} first, then run setup again. Your current version was not changed." /SD IDOK
       Abort
@@ -54,6 +57,7 @@ Section
     ${If} ${FileExists} "$1\*.*"
       Rename "$1" "$INSTDIR"
     ${EndIf}
+    SetOutPath "$TEMP"
     RMDir /r "$0"
     MessageBox MB_ICONEXCLAMATION "The update could not be completed. The previous version was restored." /SD IDOK
     Abort
