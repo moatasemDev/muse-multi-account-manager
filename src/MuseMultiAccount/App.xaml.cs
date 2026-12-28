@@ -68,7 +68,13 @@ public partial class App : Application
         {
             var accounts = new WorkspaceManager(new ConfigurationService(AppPaths.ConfigFile), AppPaths.Profiles);
             ApplyTheme(accounts.Config.Settings.Theme);
-            var window = new MainWindow(accounts);
+            // Crash detection: the lock is removed only on a clean shutdown. State is
+            // saved on every change, so recovery is just reopening what was there.
+            var recovered = System.IO.File.Exists(AppPaths.SessionLock);
+            System.IO.Directory.CreateDirectory(AppPaths.Base);
+            System.IO.File.WriteAllText(AppPaths.SessionLock,
+                DateTimeOffset.UtcNow.ToString("u"));
+            var window = new MainWindow(accounts, recovered);
             MainWindow = window;
             window.Show();
         }

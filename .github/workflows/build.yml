@@ -39,6 +39,49 @@ jobs:
           copy /y "%LOCALAPPDATA%\MuseMultiAccountManager\selftest\selftest-report.txt" dist\selftest-single-file.txt
           type dist\selftest-single-file.txt
           exit /b %ERR%
+
+      - name: Crash recovery test (kill, then self-test still passes)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $lock = "$env:LOCALAPPDATA\MuseMultiAccountManager\session.lock"
+          Remove-Item $lock -ErrorAction SilentlyContinue
+          $app = Start-Process dist\app\MuseMultiAccount.exe -PassThru
+          Start-Sleep -Seconds 12
+          if (-not (Test-Path $lock)) { throw "session.lock was not created" }
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep -Seconds 3
+          if (-not (Test-Path $lock)) { throw "session.lock vanished after kill; crash would go undetected" }
+          Write-Host "PASS crash leaves session.lock for recovery detection"
+          $test = Start-Process dist\app\MuseMultiAccount.exe -ArgumentList '--selftest','--exit' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "self-test failed after crash" }
+          Write-Host "PASS self-test passes after a killed app"
+      - name: Install, update-over and uninstall test (data must survive)
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $data = "$env:LOCALAPPDATA\MuseMultiAccountManager"
+          $marker = Join-Path $data "update-test-marker.txt"
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Set-Content $marker "keep-me"
+          $setup = (Resolve-Path dist\MultiSpaceBrowser-Setup.exe).Path
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager\MuseMultiAccount.exe"
+          if (-not (Test-Path $exe)) { throw "installed exe missing" }
+          Write-Host "PASS silent install"
+          Start-Process $setup -ArgumentList '/S' -Wait
+          if (-not (Test-Path $exe)) { throw "exe missing after update-over install" }
+          if ((Get-Content $marker) -ne "keep-me") { throw "user data changed by update" }
+          Write-Host "PASS update-over install keeps user data"
+          $test = Start-Process $exe -ArgumentList '--selftest','--exit' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "installed build self-test failed" }
+          Write-Host "PASS installed build self-test"
+          $uninstaller = "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager\uninstall.exe"
+          Start-Process $uninstaller -ArgumentList '/S' -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path $exe) { throw "exe still present after uninstall" }
+          if ((Get-Content $marker) -ne "keep-me") { throw "uninstall deleted user data without consent" }
+          Write-Host "PASS uninstall removes the app and keeps user data"
       - name: Show self-test reports
         if: always()
         shell: cmd

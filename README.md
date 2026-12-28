@@ -10,9 +10,8 @@ Evolved from Muse Multi-Account Manager: existing accounts migrate to workspaces
 the same profile folders, so their sign-ins are preserved. Stable rollback: tag `v1.0.0`.
 Architecture assessment: `docs/multispace-architecture.md`.
 
-> **Status: Phase 3** — Phase 2 plus backup and restore: settings export/import (no
-> secrets) and encrypted full-workspace backup (.msbackup, AES-256-GCM, your password).
-> See TESTING.md.
+> **Status: Phase 4** — backup/restore plus crash recovery detection and CI-proven
+> install/update/uninstall safety. Final acceptance: `docs/acceptance.md`.
 
 ## Install on Windows 11 (x64)
 You first need a build (BUILD.md). It produces:

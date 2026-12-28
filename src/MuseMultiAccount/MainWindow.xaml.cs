@@ -22,9 +22,12 @@ public partial class MainWindow : Window
     private bool _readyToClose;
     private bool _switching;
 
-    public MainWindow(WorkspaceManager workspaces)
+    private readonly bool _recoveredFromCrash;
+
+    public MainWindow(WorkspaceManager workspaces, bool recoveredFromCrash = false)
     {
         _workspaces = workspaces;
+        _recoveredFromCrash = recoveredFromCrash;
         InitializeComponent();
         DataContext = _model;
         _model.Load(workspaces.Config.Workspaces);
@@ -47,6 +50,9 @@ public partial class MainWindow : Window
 
     private void ReportConfigurationProblems()
     {
+        if (_recoveredFromCrash)
+            Inform("The app did not close cleanly last time (crash, kill, or power loss).\n\n" +
+                   "Your workspaces, tabs and sign-ins were restored as they were. Nothing was cleared.");
         if (_workspaces.LoadStatus == ConfigLoadStatus.RecoveredFromBackup)
             Inform("The workspace list was damaged and was restored from its backup. No profile was deleted.");
         if (_workspaces.LoadStatus == ConfigLoadStatus.Migrated)
@@ -747,6 +753,8 @@ public partial class MainWindow : Window
         }
         finally
         {
+            try { System.IO.File.Delete(AppPaths.SessionLock); }
+            catch (Exception ex) { FileLog.Error("Removing the session lock failed", ex); }
             _readyToClose = true;
             _ = Dispatcher.BeginInvoke(new Action(Close));
         }

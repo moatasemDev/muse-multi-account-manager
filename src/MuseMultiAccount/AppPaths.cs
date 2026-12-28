@@ -11,4 +11,6 @@ internal static class AppPaths
     public static string Profiles => Path.Combine(Base, "profiles");
     public static string Logs => Path.Combine(Base, "logs");
     public static string SelfTest => Path.Combine(Base, "selftest");
+    /// <summary>Present while the app runs; left behind only by a crash or kill.</summary>
+    public static string SessionLock => Path.Combine(Base, "session.lock");
 }
