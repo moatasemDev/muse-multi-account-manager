@@ -81,6 +81,10 @@ Section
     ${EndIf}
     SetOutPath "$TEMP"
     RMDir /r "$0"
+    ; Explicit signal that the rollback path ran and restoration was verified.
+    FileOpen $2 "$TEMP\multispace-rollback-done.txt" w
+    FileWrite $2 "rollback completed and verified"
+    FileClose $2
     MessageBox MB_ICONEXCLAMATION "The update could not be completed. The previous version was restored and verified." /SD IDOK
     Abort
   swapped:

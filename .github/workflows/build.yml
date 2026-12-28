@@ -139,11 +139,23 @@ jobs:
           if ($test3.ExitCode -ne 0) { throw "previous version broken after injected update failure" }
           Write-Host "PASS injected mid-update failure rolled back, previous version working, data intact"
           # Real rollback: fail AFTER old install moved to .backup, BEFORE staging lands.
+          # Proof file exists ONLY in the old install, never in the new build/staging:
+          # if the update succeeded normally it would be gone, so its return proves rollback.
+          $proof = "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager\rollback-proof.txt"
+          $proofContent = "rollback-proof-" + [guid]::NewGuid().ToString("N")
+          Set-Content $proof $proofContent
+          if (Test-Path "dist\app\rollback-proof.txt") { throw "proof file exists in new build; test is invalid" }
+          $signal = Join-Path $env:TEMP "multispace-rollback-done.txt"
+          Remove-Item $signal -ErrorAction SilentlyContinue
           $rbMarker = Join-Path $env:TEMP "multispace-fail-rollback"
           Set-Content $rbMarker "fail"
           try {
             Start-Process $setup -ArgumentList '/S' -Wait
           } finally { Remove-Item $rbMarker -ErrorAction SilentlyContinue }
+          if (-not (Test-Path $signal)) { throw "installer never signalled rollback completion" }
+          if (-not (Test-Path $proof)) { throw "proof file missing: update succeeded or rollback not demonstrated" }
+          if ((Get-Content $proof) -ne $proofContent) { throw "proof file content changed" }
+          Write-Host "PASS rollback proof file restored with original content (cannot exist after a normal update)"
           if (-not (Test-Path $exe)) { throw "rollback did not restore the install folder" }
           if ((Get-FileHash $exe).Hash -ne $exeHash) { throw "rollback restored a different exe" }
           if (Test-Path "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager.staging") { throw "staging left behind after rollback" }

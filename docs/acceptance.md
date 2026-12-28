@@ -80,3 +80,12 @@ No new release until independent PR review and green Windows CI.
    before entry creation may be excluded with consent, but a write failure after
    entry creation aborts the whole archive (`BackupWriteException`) and returns
    no partial backup. Unit test injects a write failure after some bytes.
+
+## Fourth review (2026-12-29) — rollback proof
+The rollback test previously ran over the same version, so an unchanged EXE hash
+could not prove rollback executed. CI now plants a uniquely-named proof file with
+unique content inside the old install (asserted absent from the new build),
+activates the rollback fault, and requires the proof file back with its original
+content — impossible after a normal successful update. The installer also writes
+an explicit `multispace-rollback-done.txt` signal after verified restoration,
+which CI requires. ZIP write-failure fix accepted, not reopened.
