@@ -77,7 +77,14 @@ public partial class SelfTestWindow : Window
             var policy = new WebViewPolicy(a.Environment!, this, 1.0);
             policy.Attach(a.View.CoreWebView2);
             var popupOpened = new TaskCompletionSource<PopupWindow>();
-            policy.PopupOpened += (_, popup) => popupOpened.TrySetResult(popup);
+            policy.PopupOpened += (_, popup) =>
+            {
+                // The virtual-host mapping is per WebView; the popup needs its own copy
+                // before its navigation starts (real sites like muse.ai need no mapping).
+                popup.Core?.SetVirtualHostNameToFolderMapping(TestHost, site,
+                    Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Deny);
+                popupOpened.TrySetResult(popup);
+            };
             await a.View.CoreWebView2.ExecuteScriptAsync($"window.open('https://{TestHost}/index.html','_blank')");
             if (await Task.WhenAny(popupOpened.Task, Task.Delay(15000)) == popupOpened.Task)
             {
@@ -88,7 +95,8 @@ public partial class SelfTestWindow : Window
                     await Task.Delay(500);
                     try { popupValue = await ReadCoreAsync(popup.Core!); } catch { /* still loading */ }
                 }
-                Check(popupValue == "alice|alice", "popup inherits its own account's sign-in");
+                Check(popupValue == "alice|alice",
+                    $"popup inherits its own account's sign-in (got '{popupValue}' at {popup.Core?.Source})");
                 Check(await ReadAsync(b) == "bob|bob", "popup does not touch the other account");
                 popup.Close();
             }
