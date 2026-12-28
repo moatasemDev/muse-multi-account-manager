@@ -37,3 +37,21 @@ evidence on Windows; "owner check" means it needs real accounts on the owner's P
 
 Verdict: READY WITH CONDITIONS — everything provable without the owner's accounts is
 proven; the real-account matrix in spec section 10 remains the owner's check.
+
+## Audit findings on v1.4.0 (2026-12-29) — fixes in PR, v1.4.0 NOT final
+1. Crash test only checked session.lock + self-test bypass. Fixed: CI seeds a
+   workspace/tabs through the normal path, kills the app, relaunches normally,
+   verifies detection, restored workspace/tabs, recovery notice, and lock removal
+   after clean shutdown.
+2. Update test installed the same version twice. Fixed: CI installs real v1.3.0,
+   seeds isolated workspace/profile/bookmark data, installs current build over it,
+   verifies ids/paths/data, and tests a failed update (app running) leaving the
+   previous version working with data intact.
+3. Settings export included AppSettings that import ignored. Fixed: import applies
+   validated theme/search/zoom/autofill; profile-storage path is never imported.
+4. Backup hardening: unreadable files abort backup unless the user explicitly
+   consents to a partial backup listing excluded files; atomic temp-then-move
+   write; archive limits (entries/total/single-file); absolute/drive/UNC/traversal/
+   duplicate/symlink/unexpected entries rejected; restore extracts to temp first
+   so failure leaves no partial workspace/profile.
+No new release until independent PR review and green Windows CI.

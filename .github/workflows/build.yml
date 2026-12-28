@@ -40,48 +40,98 @@ jobs:
           type dist\selftest-single-file.txt
           exit /b %ERR%
 
-      - name: Crash recovery test (kill, then self-test still passes)
+      - name: Crash recovery test (normal path, seed, kill, verify restore)
         shell: pwsh
-        timeout-minutes: 5
+        timeout-minutes: 6
         run: |
-          $lock = "$env:LOCALAPPDATA\MuseMultiAccountManager\session.lock"
-          Remove-Item $lock -ErrorAction SilentlyContinue
-          $app = Start-Process dist\app\MuseMultiAccount.exe -PassThru
-          Start-Sleep -Seconds 12
-          if (-not (Test-Path $lock)) { throw "session.lock was not created" }
+          $base = "$env:LOCALAPPDATA\MuseMultiAccountManager"
+          $lock = Join-Path $base "session.lock"
+          Remove-Item $lock, (Join-Path $base "ci-ready.txt"), (Join-Path $base "ci-verify.json") -ErrorAction SilentlyContinue
+          $app = Start-Process dist\app\MuseMultiAccount.exe -ArgumentList '--ci-seed' -PassThru
+          $deadline = (Get-Date).AddSeconds(60)
+          while (-not (Test-Path (Join-Path $base "ci-ready.txt"))) {
+            if ((Get-Date) -gt $deadline) { throw "seed did not signal ready" }
+            Start-Sleep -Milliseconds 500
+          }
+          Start-Sleep -Seconds 5
           Stop-Process -Id $app.Id -Force
           Start-Sleep -Seconds 3
-          if (-not (Test-Path $lock)) { throw "session.lock vanished after kill; crash would go undetected" }
-          Write-Host "PASS crash leaves session.lock for recovery detection"
-          $test = Start-Process dist\app\MuseMultiAccount.exe -ArgumentList '--selftest','--exit' -Wait -PassThru
-          if ($test.ExitCode -ne 0) { throw "self-test failed after crash" }
-          Write-Host "PASS self-test passes after a killed app"
-      - name: Install, update-over and uninstall test (data must survive)
+          if (-not (Test-Path $lock)) { throw "session.lock vanished after kill" }
+          Write-Host "PASS killed app left session.lock"
+          $verify = Start-Process dist\app\MuseMultiAccount.exe -ArgumentList '--ci-verify-recovery' -Wait -PassThru
+          $result = Get-Content (Join-Path $base "ci-verify.json") -Raw | ConvertFrom-Json
+          $result | ConvertTo-Json -Depth 5 | Write-Host
+          if (-not $result.recovered) { throw "unclean shutdown was not detected" }
+          if (-not $result.noticeShown) { throw "recovery notice was not shown" }
+          $ws = $result.workspaces | Where-Object name -eq 'CrashTest'
+          if (-not $ws) { throw "CrashTest workspace was not restored" }
+          if ($ws.tabs -notcontains 'https://example.com/' -or $ws.tabs -notcontains 'https://example.org/docs') {
+            throw "tabs were not restored: $($ws.tabs -join ',')"
+          }
+          Write-Host "PASS workspace and tabs restored with recovery notice"
+          if (Test-Path $lock) { throw "session.lock not removed after clean shutdown" }
+          Write-Host "PASS lock removed after clean shutdown"
+      - name: Real update test v1.3.0 to current, plus failed-update rollback
         shell: pwsh
-        timeout-minutes: 8
+        timeout-minutes: 10
         run: |
-          $data = "$env:LOCALAPPDATA\MuseMultiAccountManager"
-          $marker = Join-Path $data "update-test-marker.txt"
-          New-Item -ItemType Directory -Force $data | Out-Null
-          Set-Content $marker "keep-me"
+          $base = "$env:LOCALAPPDATA\MuseMultiAccountManager"
+          $exe = "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager\MuseMultiAccount.exe"
+          Invoke-WebRequest "https://github.com/moatasemDev/muse-multi-account-manager/releases/download/v1.3.0/MultiSpaceBrowser-Setup.exe" -OutFile "$env:TEMP\setup-1.3.0.exe"
+          Start-Process "$env:TEMP\setup-1.3.0.exe" -ArgumentList '/S' -Wait
+          if (-not (Test-Path $exe)) { throw "v1.3.0 install failed" }
+          Write-Host "PASS v1.3.0 installed"
+          # Seed isolated test data in the v1.3.0 layout: workspace, tabs, bookmark, profile marker.
+          $id = "workspace-0123456789abcdef0123456789abcdef"
+          $profile = Join-Path $base "profiles\$id"
+          New-Item -ItemType Directory -Force (Join-Path $base "config"), $profile | Out-Null
+          Set-Content (Join-Path $profile "session-marker.txt") "keep-me"
+          Set-Content (Join-Path $profile ".multispace-account") ""
+          $config = @{
+            Version = 2
+            Settings = @{ Theme = "Dark"; DefaultZoom = 1.0; ProfilesRoot = $null; SearchEngine = "DuckDuckGo"; AutofillCredentials = $false }
+            Workspaces = @(@{
+              Id = $id; Name = "UpdateTest"; Color = "#306BAC"; Icon = "W"
+              CreatedUtc = "2026-12-28T00:00:00Z"; LastOpenedUtc = $null; IsOpen = $true
+              Tabs = @(@{ Id = "tab1"; Url = "https://example.com/"; Title = "Example"; Pinned = $false })
+              ActiveTabId = "tab1"
+              Bookmarks = @(@{ Title = "GitHub"; Url = "https://github.com/" })
+              History = @()
+            })
+            ActiveWorkspaceId = $id
+          } | ConvertTo-Json -Depth 6
+          $configPath = Join-Path $base "config\accounts.json"
+          Set-Content $configPath $config
+          $configHash = (Get-FileHash $configPath).Hash
           $setup = (Resolve-Path dist\MultiSpaceBrowser-Setup.exe).Path
           Start-Process $setup -ArgumentList '/S' -Wait
-          $exe = "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager\MuseMultiAccount.exe"
-          if (-not (Test-Path $exe)) { throw "installed exe missing" }
-          Write-Host "PASS silent install"
-          Start-Process $setup -ArgumentList '/S' -Wait
-          if (-not (Test-Path $exe)) { throw "exe missing after update-over install" }
-          if ((Get-Content $marker) -ne "keep-me") { throw "user data changed by update" }
-          Write-Host "PASS update-over install keeps user data"
+          if (-not (Test-Path $exe)) { throw "exe missing after update" }
+          if ((Get-FileHash $configPath).Hash -ne $configHash) { throw "config changed by update" }
+          if ((Get-Content (Join-Path $profile "session-marker.txt")) -ne "keep-me") { throw "profile data changed by update" }
+          $saved = Get-Content $configPath -Raw | ConvertFrom-Json
+          if ($saved.Workspaces[0].Id -ne $id) { throw "workspace id changed by update" }
+          Write-Host "PASS v1.3.0 to current update kept workspace id, profile path and data"
           $test = Start-Process $exe -ArgumentList '--selftest','--exit' -Wait -PassThru
-          if ($test.ExitCode -ne 0) { throw "installed build self-test failed" }
-          Write-Host "PASS installed build self-test"
+          if ($test.ExitCode -ne 0) { throw "updated build self-test failed" }
+          Write-Host "PASS updated build self-test"
+          # Failed update: app running locks the exe; setup must abort before replacing files.
+          $exeHash = (Get-FileHash $exe).Hash
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 10
+          Start-Process $setup -ArgumentList '/S' -Wait
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep -Seconds 3
+          if ((Get-FileHash $exe).Hash -ne $exeHash) { throw "failed update replaced the exe" }
+          if ((Get-Content (Join-Path $profile "session-marker.txt")) -ne "keep-me") { throw "failed update touched data" }
+          $test2 = Start-Process $exe -ArgumentList '--selftest','--exit' -Wait -PassThru
+          if ($test2.ExitCode -ne 0) { throw "previous version no longer works after failed update" }
+          Write-Host "PASS failed update left previous version working with data intact"
           $uninstaller = "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager\uninstall.exe"
           Start-Process $uninstaller -ArgumentList '/S' -Wait
           Start-Sleep -Seconds 3
           if (Test-Path $exe) { throw "exe still present after uninstall" }
-          if ((Get-Content $marker) -ne "keep-me") { throw "uninstall deleted user data without consent" }
-          Write-Host "PASS uninstall removes the app and keeps user data"
+          if ((Get-Content (Join-Path $profile "session-marker.txt")) -ne "keep-me") { throw "uninstall deleted user data" }
+          Write-Host "PASS uninstall removes app, keeps data"
       - name: Show self-test reports
         if: always()
         shell: cmd

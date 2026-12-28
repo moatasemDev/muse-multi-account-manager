@@ -326,7 +326,7 @@ Test("settings export has no secrets and import creates fresh workspaces", d =>
     Check(!json.Contains("secret.example"), "history leaked into export");
     foreach (var word in new[] { "cookie", "token", "password" })
         Check(!json.Contains(word, StringComparison.OrdinalIgnoreCase), "secret field " + word);
-    var imported = BackupService.ImportSettings(json);
+    var (imported, importedSettings) = BackupService.ImportSettings(json);
     Check(imported.Count == 1 && imported[0].Id != w.Id, "new id");
     Check(imported[0].Tabs.Count == 2 && imported[0].Bookmarks.Count == 1, "tabs/bookmarks");
     Check(imported[0].History.Count == 0, "no history");
@@ -339,7 +339,7 @@ Test("encrypted backup round-trips and wrong password fails", d =>
     var workspace = new Workspace { Id = ProfileStorageService.NewId(), Name = "Work",
         Tabs = new List<BrowserTabState> { new() { Url = "https://claude.ai/", Title = "Claude" } } };
     var (zip, skipped) = BackupService.ZipProfile(profile, workspace);
-    Check(skipped == 0, "skipped");
+    Check(skipped.Count == 0, "skipped");
     var encrypted = BackupService.Encrypt(zip, "correct horse");
     Check(!System.Text.Encoding.Latin1.GetString(encrypted).Contains("fake-session-data"),
         "session data visible in encrypted backup");
@@ -356,6 +356,79 @@ Test("encrypted backup round-trips and wrong password fails", d =>
     try { BackupService.Decrypt(tampered, "correct horse"); }
     catch (System.Security.Cryptography.CryptographicException) { threw = true; }
     Check(threw, "tampered backup accepted");
+});
+
+Test("imported settings are validated and the profile path is never imported", d =>
+{
+    var m = Open(d); Add(m);
+    m.Config.Settings.Theme = "Light";
+    m.Config.Settings.SearchEngine = "Bing";
+    m.Config.Settings.DefaultZoom = 1.25;
+    m.Config.Settings.ProfilesRoot = @"C:\evil\profiles";
+    var (_, settings) = BackupService.ImportSettings(BackupService.ExportSettings(m.Config));
+    Check(settings.Theme == "Light" && settings.SearchEngine == "Bing" &&
+          Math.Abs(settings.DefaultZoom - 1.25) < 0.001, "settings applied");
+    Check(settings.ProfilesRoot is null, "profile path imported");
+    var bad = BackupService.ValidateImportedSettings(new AppSettings
+        { Theme = "Neon", SearchEngine = "Evil", DefaultZoom = 99, ProfilesRoot = "/tmp/x" });
+    Check(bad.Theme == "Dark" && bad.SearchEngine == "DuckDuckGo" &&
+          bad.DefaultZoom == 2.0 && bad.ProfilesRoot is null, "validation");
+});
+Test("backup refuses unreadable files unless partial is explicitly allowed", d =>
+{
+    var profile = Path.Combine(d, "profile");
+    Directory.CreateDirectory(profile);
+    File.WriteAllText(Path.Combine(profile, "ok.txt"), "ok");
+    var locked = Path.Combine(profile, "locked.txt");
+    File.WriteAllText(locked, "locked");
+    var workspace = new Workspace { Id = ProfileStorageService.NewId(), Name = "W" };
+    using var hold = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    var threw = false;
+    try { BackupService.ZipProfile(profile, workspace); }
+    catch (BackupIncompleteException ex) { threw = ex.Unreadable.Contains("locked.txt"); }
+    Check(threw, "incomplete backup was created silently");
+    var (_, skipped) = BackupService.ZipProfile(profile, workspace, allowPartial: true);
+    Check(skipped.Contains("locked.txt"), "partial consent path");
+});
+Test("restore rejects traversal, absolute, duplicate, corrupt and oversized archives", d =>
+{
+    byte[] MakeZip(Action<System.IO.Compression.ZipArchive> fill)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(ms,
+                   System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true)) fill(zip);
+        return ms.ToArray();
+    }
+    void ExpectReject(byte[] zip, string what, int maxEntries = BackupService.MaxEntries,
+        long maxTotal = BackupService.MaxTotalUncompressedBytes)
+    {
+        var target = Path.Combine(d, Guid.NewGuid().ToString("N"));
+        var threw = false;
+        try { BackupService.UnzipProfile(zip, target, maxEntries, maxTotal); }
+        catch (InvalidDataException) { threw = true; }
+        Check(threw, what + " was accepted");
+    }
+    ExpectReject(MakeZip(z => z.CreateEntry("profile/../escape.txt")), "traversal");
+    ExpectReject(MakeZip(z => z.CreateEntry("/etc/passwd")), "absolute path");
+    ExpectReject(MakeZip(z => z.CreateEntry(@"C:\Windows\evil.dll")), "drive path");
+    ExpectReject(MakeZip(z => { z.CreateEntry("profile/a.txt"); z.CreateEntry("profile/a.txt"); }), "duplicate");
+    ExpectReject(MakeZip(z => z.CreateEntry("evil.exe")), "unexpected entry");
+    ExpectReject(new byte[] { 1, 2, 3, 4 }, "corrupt archive");
+    ExpectReject(MakeZip(z =>
+    {
+        var e = z.CreateEntry("profile/big.bin");
+        using var s = e.Open(); s.Write(new byte[4096]);
+    }), "oversized total", maxTotal: 1024);
+    ExpectReject(MakeZip(z => { z.CreateEntry("profile/1"); z.CreateEntry("profile/2"); }),
+        "too many entries", maxEntries: 1);
+});
+Test("atomic backup write leaves no temp file and replaces cleanly", d =>
+{
+    var path = Path.Combine(d, "w.msbackup");
+    BackupService.WriteAtomically(path, new byte[] { 1, 2, 3 });
+    BackupService.WriteAtomically(path, new byte[] { 4, 5 });
+    Check(File.ReadAllBytes(path).SequenceEqual(new byte[] { 4, 5 }), "content");
+    Check(Directory.GetFiles(d).Length == 1, "temp file left behind");
 });
 
 Directory.Delete(sandbox, recursive: true);
