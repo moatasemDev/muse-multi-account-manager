@@ -442,10 +442,10 @@ Test("mid-read failure leaves no partial entry and partial archive restores clea
         ? new FailAfterStream(4096)
         : new FileStream(path, FileMode.Open, FileAccess.Read);
     var threw = false;
-    try { BackupService.ZipProfile(profile, workspace, allowPartial: false, Open); }
+    try { BackupService.ZipProfile(profile, workspace, allowPartial: false, Open, null); }
     catch (BackupIncompleteException ex) { threw = ex.Unreadable.Contains("flaky.txt"); }
     Check(threw, "mid-read failure not reported");
-    var (zip, skipped) = BackupService.ZipProfile(profile, workspace, allowPartial: true, Open);
+    var (zip, skipped) = BackupService.ZipProfile(profile, workspace, allowPartial: true, Open, null);
     Check(skipped.Contains("flaky.txt"), "excluded not listed");
     using (var archive = new System.IO.Compression.ZipArchive(new MemoryStream(zip)))
         Check(archive.Entries.All(e => !e.FullName.Contains("flaky")),
@@ -454,6 +454,22 @@ Test("mid-read failure leaves no partial entry and partial archive restores clea
     BackupService.UnzipProfile(zip, restored);
     Check(File.ReadAllText(Path.Combine(restored, "good.txt")) == "good-data", "good file restored");
     Check(!File.Exists(Path.Combine(restored, "flaky.txt")), "excluded file restored");
+});
+
+Test("zip write failure aborts the whole archive, no partial backup returned", d =>
+{
+    var profile = Path.Combine(d, "profile");
+    Directory.CreateDirectory(profile);
+    File.WriteAllText(Path.Combine(profile, "a.txt"), new string('a', 100_000));
+    var workspace = new Workspace { Id = ProfileStorageService.NewId(), Name = "W" };
+    var threw = false;
+    try
+    {
+        BackupService.ZipProfile(profile, workspace, allowPartial: true, null,
+            stream => new FailAfterWriteStream(stream, 4096));
+    }
+    catch (BackupWriteException) { threw = true; }
+    Check(threw, "write failure produced a partial archive instead of aborting");
 });
 
 Directory.Delete(sandbox, recursive: true);
@@ -484,4 +500,33 @@ sealed class FailAfterStream(int bytesBeforeFailure) : Stream
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+}
+
+
+/// <summary>Writes some bytes to the ZIP entry, then fails like a full disk.</summary>
+sealed class FailAfterWriteStream(Stream inner, int bytesBeforeFailure) : Stream
+{
+    private int _remaining = bytesBeforeFailure;
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => 0; set => throw new NotSupportedException(); }
+    public override void Write(byte[] buffer, int offset, int count)
+    {
+        if (_remaining <= 0) throw new IOException("Simulated zip write failure.");
+        var n = Math.Min(count, _remaining);
+        inner.Write(buffer, offset, n);
+        _remaining -= n;
+        if (n < count) throw new IOException("Simulated zip write failure.");
+    }
+    public override void Flush() => inner.Flush();
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) inner.Dispose();
+        base.Dispose(disposing);
+    }
 }

@@ -13,6 +13,9 @@ namespace MuseMultiAccount.Core;
 ///    encrypted with a key derived from the user's password (PBKDF2-SHA256).
 ///    Contains sign-in data, so it is never written unencrypted.
 /// </summary>
+/// <summary>Writing the archive itself failed; no partial archive is ever returned.</summary>
+public sealed class BackupWriteException(string message, Exception inner) : Exception(message, inner);
+
 public sealed class BackupIncompleteException(List<string> unreadable)
     : Exception($"Some profile files could not be read: {string.Join(", ", unreadable)}")
 {
@@ -140,12 +143,13 @@ public static class BackupService
     /// </summary>
     public static (byte[] Zip, IReadOnlyList<string> Skipped) ZipProfile(
         string profileDirectory, Workspace workspace, bool allowPartial = false) =>
-        ZipProfile(profileDirectory, workspace, allowPartial, null);
+        ZipProfile(profileDirectory, workspace, allowPartial, null, null);
 
     /// <param name="openFile">Test hook: replaces how profile files are opened.</param>
+    /// <param name="wrapEntryStream">Test hook: wraps the ZIP entry stream.</param>
     internal static (byte[] Zip, IReadOnlyList<string> Skipped) ZipProfile(
         string profileDirectory, Workspace workspace, bool allowPartial,
-        Func<string, Stream>? openFile)
+        Func<string, Stream>? openFile, Func<Stream, Stream>? wrapEntryStream)
     {
         using var memory = new MemoryStream();
         var skipped = new List<string>();
@@ -175,11 +179,24 @@ public static class BackupService
                                FileShare.ReadWrite | FileShare.Delete))
                     using (var temp = new FileStream(tempFile, FileMode.CreateNew, FileAccess.Write))
                         source.CopyTo(temp);
-                    var fileEntry = zip.CreateEntry("profile/" + relative, CompressionLevel.Fastest);
-                    using var staged = new FileStream(tempFile, FileMode.Open, FileAccess.Read);
-                    using var target = fileEntry.Open();
-                    staged.CopyTo(target);
+                    // Writing into the archive is a different failure class from reading
+                    // the source: if it fails after the entry exists, the whole archive
+                    // is aborted so no partial entry can ever be restored.
+                    try
+                    {
+                        var fileEntry = zip.CreateEntry("profile/" + relative, CompressionLevel.Fastest);
+                        using var staged = new FileStream(tempFile, FileMode.Open, FileAccess.Read);
+                        using var rawTarget = fileEntry.Open();
+                        using var target = wrapEntryStream?.Invoke(rawTarget) ?? rawTarget;
+                        staged.CopyTo(target);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        throw new BackupWriteException(
+                            $"Writing the backup archive failed at {relative}; no backup was produced.", ex);
+                    }
                 }
+                catch (BackupWriteException) { throw; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     skipped.Add(relative);

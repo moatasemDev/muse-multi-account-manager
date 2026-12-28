@@ -138,6 +138,20 @@ jobs:
           $test3 = Start-Process $exe -ArgumentList '--selftest','--exit' -Wait -PassThru
           if ($test3.ExitCode -ne 0) { throw "previous version broken after injected update failure" }
           Write-Host "PASS injected mid-update failure rolled back, previous version working, data intact"
+          # Real rollback: fail AFTER old install moved to .backup, BEFORE staging lands.
+          $rbMarker = Join-Path $env:TEMP "multispace-fail-rollback"
+          Set-Content $rbMarker "fail"
+          try {
+            Start-Process $setup -ArgumentList '/S' -Wait
+          } finally { Remove-Item $rbMarker -ErrorAction SilentlyContinue }
+          if (-not (Test-Path $exe)) { throw "rollback did not restore the install folder" }
+          if ((Get-FileHash $exe).Hash -ne $exeHash) { throw "rollback restored a different exe" }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager.staging") { throw "staging left behind after rollback" }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager.backup") { throw "backup folder left behind after rollback" }
+          if ((Get-Content (Join-Path $profile "session-marker.txt")) -ne "keep-me") { throw "rollback touched user data" }
+          $test4 = Start-Process $exe -ArgumentList '--selftest','--exit' -Wait -PassThru
+          if ($test4.ExitCode -ne 0) { throw "restored previous version does not run" }
+          Write-Host "PASS real rollback restored previous version, verified runnable, data intact, staging cleaned"
           $uninstaller = "$env:LOCALAPPDATA\Programs\MuseMultiAccountManager\uninstall.exe"
           Start-Process $uninstaller -ArgumentList '/S' -Wait
           Start-Sleep -Seconds 3

@@ -68,3 +68,15 @@ No new release until independent PR review and green Windows CI.
 3. Crash-recovery notice is a real dialog window; the CI UI test verifies the
    visible window and its text, then dismisses it via its OK button, instead of
    trusting a boolean set before display.
+
+## Third review (2026-12-29) — rollback and ZIP-write fixes, still no merge/release
+1. Separate fault injection (`multispace-fail-rollback`) fires after the old
+   install moved to `.backup` and before staging lands, exercising the real
+   rollback. The installer verifies the rollback itself (rename result + EXE
+   present) and reports failure honestly, keeping the backup folder, instead of
+   claiming success. CI asserts restored exe hash, runnable self-test, data
+   intact, staging and backup cleaned.
+2. ZIP write failures are separated from source-read failures: a read failure
+   before entry creation may be excluded with consent, but a write failure after
+   entry creation aborts the whole archive (`BackupWriteException`) and returns
+   no partial backup. Unit test injects a write failure after some bytes.

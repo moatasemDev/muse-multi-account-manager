@@ -50,18 +50,40 @@ Section
       Abort
     ${EndIf}
   ${EndIf}
+  ; CI fault-injection hook: fail AFTER the old install moved to backup,
+  ; BEFORE staging moves into place, to exercise the real rollback path.
+  ${If} ${FileExists} "$TEMP\multispace-fail-rollback"
+    Goto rollback
+  ${EndIf}
   ClearErrors
   Rename "$0" "$INSTDIR"
   ${If} ${Errors}
-    ; Roll back to the previous version.
+    Goto rollback
+  ${EndIf}
+  Goto swapped
+  rollback:
+    ; Restore the previous version and VERIFY the rollback itself.
     ${If} ${FileExists} "$1\*.*"
+      ClearErrors
       Rename "$1" "$INSTDIR"
+      ${If} ${Errors}
+        SetOutPath "$TEMP"
+        RMDir /r "$0"
+        MessageBox MB_ICONSTOP "The update failed AND the previous version could not be restored automatically. Your previous files are kept in: $1" /SD IDOK
+        Abort
+      ${EndIf}
+      ${Unless} ${FileExists} "$INSTDIR\MuseMultiAccount.exe"
+        SetOutPath "$TEMP"
+        RMDir /r "$0"
+        MessageBox MB_ICONSTOP "The update failed and the restored folder is incomplete. Your previous files may still be in: $1" /SD IDOK
+        Abort
+      ${EndUnless}
     ${EndIf}
     SetOutPath "$TEMP"
     RMDir /r "$0"
-    MessageBox MB_ICONEXCLAMATION "The update could not be completed. The previous version was restored." /SD IDOK
+    MessageBox MB_ICONEXCLAMATION "The update could not be completed. The previous version was restored and verified." /SD IDOK
     Abort
-  ${EndIf}
+  swapped:
   RMDir /r "$1"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
