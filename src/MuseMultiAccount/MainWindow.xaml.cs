@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, Workspace> _pending = new();
     private readonly Dictionary<string, List<(string Url, string Title)>> _closedTabs = new();
     private readonly HashSet<string> _closingWorkspaces = new();
+    private readonly System.Collections.ObjectModel.ObservableCollection<DownloadViewModel> _downloads = new();
     private bool _shuttingDown;
     private bool _readyToClose;
     private bool _switching;
@@ -27,6 +28,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = _model;
         _model.Load(workspaces.Config.Workspaces);
+        DownloadsList.ItemsSource = _downloads;
         UpdateEmptyText();
         Loaded += OnLoaded;
         PreviewKeyDown += OnPreviewKeyDown;
@@ -75,7 +77,14 @@ public partial class MainWindow : Window
         session = new WorkspaceSession(
             _workspaces.Profiles.GetPath(workspace.Id), settings.DefaultZoom, settings.Theme,
             settings.AutofillCredentials, () => this,
-            url => Dispatcher.BeginInvoke(new Action(() => Run(() => AddTabAsync(workspace, url)))));
+            url => Dispatcher.BeginInvoke(new Action(() => Run(() => AddTabAsync(workspace, url)))),
+            workspace.Name,
+            item => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _downloads.Insert(0, item);
+                DownloadsEmpty.Visibility = Visibility.Collapsed;
+                DownloadsPanel.Visibility = Visibility.Visible;
+            })));
         _sessions[workspace.Id] = session;
         return session;
     }
@@ -305,6 +314,11 @@ public partial class MainWindow : Window
 
     private async Task CloseTabAsync(WorkspaceViewModel workspace, TabViewModel tab)
     {
+        if (tab.Pinned)
+        {
+            Inform("This tab is pinned. Unpin it first if you want to close it.");
+            return;
+        }
         if (!_closedTabs.TryGetValue(workspace.Id, out var stack))
             _closedTabs[workspace.Id] = stack = new List<(string, string)>();
         stack.Add((tab.Url, tab.Title));
@@ -374,6 +388,7 @@ public partial class MainWindow : Window
         ForwardButton.IsEnabled = view?.CanGoForward ?? false;
         if (!AddressBox.IsKeyboardFocused)
             AddressBox.Text = view is null || view.CurrentUrl == "about:blank" ? "" : view.CurrentUrl;
+        RefreshBookmarks();
         Title = ActiveWorkspace is { } w
             ? $"{ActiveTab?.Title ?? "MultiSpace Browser"} — {w.Name} · MultiSpace Browser"
             : "MultiSpace Browser";
@@ -503,6 +518,7 @@ public partial class MainWindow : Window
                 break;
             case "reload": ActiveView?.Reload(); break;
             case "address": AddressBox.Focus(); break;
+            case "bookmark": OnBookmark(this, new RoutedEventArgs()); break;
         }
     }
 
@@ -529,12 +545,164 @@ public partial class MainWindow : Window
             (true, false, Key.W) => "close-tab",
             (true, false, Key.R) => "reload",
             (true, false, Key.L) => "address",
+            (true, false, Key.D) => "bookmark",
             (false, false, Key.F5) => "reload",
             _ => null,
         };
         if (action is null) return;
         e.Handled = true;
         OnAccelerator(action);
+    }
+
+
+    // ----- Bookmarks, history, downloads, pin/mute, workspace settings -----
+
+    private void RefreshBookmarks()
+    {
+        BookmarkButtons.Children.Clear();
+        if (ActiveWorkspace is not { } workspace || _pending.ContainsKey(workspace.Id))
+        {
+            BookmarksBar.Visibility = Visibility.Collapsed;
+            StarButton.Content = "☆";
+            return;
+        }
+        var bookmarks = _workspaces.Find(workspace.Id).Bookmarks;
+        BookmarksBar.Visibility = bookmarks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var bookmark in bookmarks)
+        {
+            var url = bookmark.Url;
+            var button = new Button
+            {
+                Content = bookmark.Title.Length > 28 ? bookmark.Title[..28] + "…" : bookmark.Title,
+                Style = (Style)FindResource("FlatButton"),
+                Background = (System.Windows.Media.Brush)FindResource("TabBrush"),
+                Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(10, 3, 10, 3),
+                ToolTip = url,
+            };
+            button.Click += (_, _) => Run(() => AddTabAsync(workspace, url));
+            var menu = new ContextMenu();
+            var remove = new MenuItem { Header = "Remove bookmark" };
+            remove.Click += (_, _) =>
+            {
+                _workspaces.RemoveBookmark(workspace.Id, url);
+                RefreshBookmarks();
+            };
+            menu.Items.Add(remove);
+            button.ContextMenu = menu;
+            BookmarkButtons.Children.Add(button);
+        }
+        var current = ActiveTab?.Url;
+        StarButton.Content = current is not null && current != "about:blank" &&
+                             _workspaces.IsBookmarked(workspace.Id, current) ? "★" : "☆";
+    }
+
+    private void OnBookmark(object sender, RoutedEventArgs e)
+    {
+        if (ActiveWorkspace is not { } workspace || ActiveTab is not { } tab ||
+            _pending.ContainsKey(workspace.Id) || tab.Url == "about:blank") return;
+        _workspaces.ToggleBookmark(workspace.Id, tab.Url, tab.Title);
+        RefreshBookmarks();
+    }
+
+    private void OnHistory(object sender, RoutedEventArgs e)
+    {
+        if (ActiveWorkspace is not { } workspace || _pending.ContainsKey(workspace.Id)) return;
+        var dialog = new HistoryWindow(_workspaces, workspace.Id) { Owner = this };
+        if (dialog.ShowDialog() == true && dialog.ChosenUrl is { } url)
+            Run(() => AddTabAsync(workspace, url));
+    }
+
+    private void OnDownloads(object sender, RoutedEventArgs e) =>
+        DownloadsPanel.Visibility = DownloadsPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed : Visibility.Visible;
+
+    private static void OpenPath(string path, bool folder)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                folder ? "explorer.exe" : path,
+                folder ? $"/select,\"{path}\"" : "") { UseShellExecute = true });
+        }
+        catch (Exception ex) { FileLog.Error("Opening a download failed", ex); }
+    }
+
+    private void OnOpenDownload(object sender, RoutedEventArgs e)
+    { if ((sender as FrameworkElement)?.DataContext is DownloadViewModel d) OpenPath(d.FilePath, false); }
+    private void OnOpenDownloadFolder(object sender, RoutedEventArgs e)
+    { if ((sender as FrameworkElement)?.DataContext is DownloadViewModel d) OpenPath(d.FilePath, true); }
+
+    private void OnPinTab(object sender, RoutedEventArgs e)
+    {
+        if (ActiveWorkspace is not { } workspace || TabOf(sender) is not { } tab ||
+            _pending.ContainsKey(workspace.Id)) return;
+        _workspaces.SetTabPinned(workspace.Id, tab.Id, !tab.Pinned);
+        SyncTabOrder(workspace);
+        tab.Refresh();
+    }
+
+    private void OnMuteTab(object sender, RoutedEventArgs e)
+    {
+        if (ActiveWorkspace is not { } workspace || TabOf(sender) is not { } tab) return;
+        tab.IsMuted = !tab.IsMuted;
+        if (_sessions.TryGetValue(workspace.Id, out var session) &&
+            session.Tabs.TryGetValue(tab.Id, out var view))
+            view.SetMuted(tab.IsMuted);
+    }
+
+    private void SyncTabOrder(WorkspaceViewModel workspace)
+    {
+        var ordered = workspace.Workspace.Tabs.Select(s => workspace.FindTab(s.Id)).ToList();
+        for (var i = 0; i < ordered.Count; i++)
+            if (ordered[i] is { } vm && workspace.Tabs.IndexOf(vm) != i)
+                workspace.Tabs.Move(workspace.Tabs.IndexOf(vm), i);
+    }
+
+    private void OnWorkspaceSettings(object sender, RoutedEventArgs e)
+    {
+        if (WorkspaceOf(sender) is not { } workspace || _pending.ContainsKey(workspace.Id)) return;
+        Microsoft.Web.WebView2.Core.CoreWebView2Profile? profile = null;
+        if (_sessions.TryGetValue(workspace.Id, out var session))
+            profile = session.Tabs.Values.FirstOrDefault(v => v.IsStarted)?.View.CoreWebView2?.Profile;
+        var dialog = new WorkspaceSettingsWindow(_workspaces, workspace.Id, profile) { Owner = this };
+        if (dialog.ShowDialog() == true)
+        {
+            workspace.Refresh();
+            // Force the rail item to redraw its colour/icon.
+            var index = _model.Workspaces.IndexOf(workspace);
+            _model.Workspaces.Move(index, index);
+        }
+    }
+
+    // Drag to reorder tabs.
+    private Point _dragStart;
+    private TabViewModel? _dragTab;
+
+    private void OnTabDragStart(object sender, MouseButtonEventArgs e)
+    {
+        _dragStart = e.GetPosition(null);
+        _dragTab = (e.OriginalSource as FrameworkElement)?.DataContext as TabViewModel;
+    }
+
+    private void OnTabDragMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _dragTab is null) return;
+        var pos = e.GetPosition(null);
+        if (Math.Abs(pos.X - _dragStart.X) < 8) return;
+        var tab = _dragTab;
+        _dragTab = null;
+        DragDrop.DoDragDrop(TabList, tab, DragDropEffects.Move);
+    }
+
+    private void OnTabDrop(object sender, DragEventArgs e)
+    {
+        if (ActiveWorkspace is not { } workspace || _pending.ContainsKey(workspace.Id) ||
+            e.Data.GetData(typeof(TabViewModel)) is not TabViewModel tab) return;
+        var target = (e.OriginalSource as FrameworkElement)?.DataContext as TabViewModel;
+        var index = target is null ? workspace.Tabs.Count - 1 : workspace.Tabs.IndexOf(target);
+        _workspaces.ReorderTab(workspace.Id, tab.Id, index);
+        SyncTabOrder(workspace);
+        TabList.SelectedItem = tab;
     }
 
     // ----- Shutdown -----

@@ -1,6 +1,7 @@
 using System.Windows;
 using Microsoft.Web.WebView2.Core;
 using MuseMultiAccount.Core;
+using System.IO;
 using MuseMultiAccount.Views;
 
 namespace MuseMultiAccount.Services;
@@ -10,7 +11,9 @@ namespace MuseMultiAccount.Services;
 /// workspace's own environment, so they can never land in another workspace's session.
 /// </summary>
 public sealed class WebViewPolicy(
-    CoreWebView2Environment environment, Window? owner, double zoom, Action<string> openTab)
+    CoreWebView2Environment environment, Window? owner, double zoom, Action<string> openTab,
+    string workspaceName = "Workspace",
+    Action<MuseMultiAccount.ViewModels.DownloadViewModel>? onDownload = null)
 {
     private readonly List<PopupWindow> _popups = new();
 
@@ -26,6 +29,37 @@ public sealed class WebViewPolicy(
         };
         core.NewWindowRequested += OnNewWindowRequested;
         core.PermissionRequested += OnPermissionRequested;
+        core.DownloadStarting += OnDownloadStarting;
+    }
+
+    private void OnDownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs e)
+    {
+        var downloads = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads",
+            DownloadNaming.FolderName(workspaceName));
+        Directory.CreateDirectory(downloads);
+        var path = DownloadNaming.UniquePath(downloads, e.ResultFilePath, File.Exists);
+        e.ResultFilePath = path;
+        e.Handled = true; // no default dialog; the app shows its own downloads panel
+        var item = new MuseMultiAccount.ViewModels.DownloadViewModel
+        {
+            FileName = Path.GetFileName(path), FilePath = path, WorkspaceName = workspaceName,
+        };
+        onDownload?.Invoke(item);
+        var operation = e.DownloadOperation;
+        operation.BytesReceivedChanged += (_, _) =>
+        {
+            if (operation.TotalBytesToReceive is > 0)
+                item.Progress = 100.0 * operation.BytesReceived / operation.TotalBytesToReceive.Value;
+        };
+        operation.StateChanged += (_, _) => item.Status = operation.State switch
+        {
+            CoreWebView2DownloadState.Completed => "Done",
+            CoreWebView2DownloadState.Interrupted =>
+                $"Interrupted ({operation.InterruptReason})",
+            _ => "Downloading...",
+        };
+        FileLog.Info($"Download started: {item.FileName}");
     }
 
     public void CloseAllPopups()

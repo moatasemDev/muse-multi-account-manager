@@ -188,6 +188,63 @@ public sealed class WorkspaceManager
         Save();
     }
 
+    // ----- Bookmarks and history -----
+
+    public bool ToggleBookmark(string workspaceId, string url, string title)
+    {
+        var workspace = Find(workspaceId);
+        var existing = workspace.Bookmarks.FirstOrDefault(b => b.Url == url);
+        if (existing is not null) workspace.Bookmarks.Remove(existing);
+        else workspace.Bookmarks.Add(new Bookmark
+        {
+            Url = url,
+            Title = string.IsNullOrWhiteSpace(title) ? url : title.Trim(),
+        });
+        Save();
+        return existing is null;
+    }
+
+    public void RemoveBookmark(string workspaceId, string url)
+    {
+        Find(workspaceId).Bookmarks.RemoveAll(b => b.Url == url);
+        Save();
+    }
+
+    public bool IsBookmarked(string workspaceId, string url) =>
+        Find(workspaceId).Bookmarks.Any(b => b.Url == url);
+
+    public void ClearHistory(string workspaceId)
+    {
+        Find(workspaceId).History.Clear();
+        Save();
+    }
+
+    public void SetTabPinned(string workspaceId, string tabId, bool pinned)
+    {
+        var workspace = Find(workspaceId);
+        var tab = workspace.Tabs.FirstOrDefault(t => t.Id == tabId);
+        if (tab is null) return;
+        tab.Pinned = pinned;
+        // Pinned tabs stay first, keeping their relative order.
+        workspace.Tabs = workspace.Tabs.OrderByDescending(t => t.Pinned).ToList();
+        Save();
+    }
+
+    public void ReorderTab(string workspaceId, string tabId, int newIndex)
+    {
+        var workspace = Find(workspaceId);
+        var oldIndex = workspace.Tabs.FindIndex(t => t.Id == tabId);
+        if (oldIndex < 0) return;
+        var tab = workspace.Tabs[oldIndex];
+        workspace.Tabs.RemoveAt(oldIndex);
+        newIndex = Math.Clamp(newIndex, 0, workspace.Tabs.Count);
+        // A tab may not cross the pinned boundary by dragging.
+        var pinnedCount = workspace.Tabs.Count(t => t.Pinned);
+        newIndex = tab.Pinned ? Math.Min(newIndex, pinnedCount) : Math.Max(newIndex, pinnedCount);
+        workspace.Tabs.Insert(newIndex, tab);
+        Save();
+    }
+
     /// <summary>
     /// The caller must have confirmed with the user and closed this workspace's browsers.
     /// Returns false if the files are still locked; they are deleted at a later start.

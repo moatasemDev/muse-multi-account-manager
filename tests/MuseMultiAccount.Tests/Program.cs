@@ -276,6 +276,45 @@ Test("history is per workspace and capped without duplicates", d =>
     Check(m.Find(a.Id).History.Count == 1 && m.Find(b.Id).History.Count == 0, "isolation");
 });
 
+Test("bookmarks toggle per workspace and persist", d =>
+{
+    var m = Open(d); var a = Add(m); var b = Add(m);
+    Check(m.ToggleBookmark(a.Id, "https://github.com/", "GitHub"), "add");
+    Check(m.IsBookmarked(a.Id, "https://github.com/") && !m.IsBookmarked(b.Id, "https://github.com/"), "isolation");
+    Check(Open(d).Find(a.Id).Bookmarks.Count == 1, "persist");
+    Check(!m.ToggleBookmark(a.Id, "https://github.com/", "GitHub"), "remove");
+});
+Test("pinned tabs sort first and drag cannot cross the boundary", d =>
+{
+    var m = Open(d); var w = Add(m);
+    var t2 = m.AddTab(w.Id, "https://example.com/2");
+    var t3 = m.AddTab(w.Id, "https://example.com/3");
+    m.SetTabPinned(w.Id, t3.Id, true);
+    Check(m.Find(w.Id).Tabs[0].Id == t3.Id, "pinned first");
+    m.ReorderTab(w.Id, t2.Id, 0);
+    Check(m.Find(w.Id).Tabs[0].Id == t3.Id, "unpinned cannot jump over pinned");
+    m.ReorderTab(w.Id, t3.Id, 2);
+    Check(m.Find(w.Id).Tabs[0].Id == t3.Id, "pinned cannot leave the pinned area");
+});
+Test("download names are sanitised and never overwrite", _ =>
+{
+    Check(DownloadNaming.Sanitize("../../etc/passwd") == "passwd", "traversal");
+    Check(DownloadNaming.Sanitize("a<b>:c?.pdf") == "a_b__c_.pdf", "invalid chars");
+    Check(DownloadNaming.Sanitize("") == "download", "empty");
+    var taken = new HashSet<string> { "/dl/file.pdf", "/dl/file (1).pdf" };
+    Check(DownloadNaming.UniquePath("/dl", "file.pdf", taken.Contains) == "/dl/file (2).pdf", "unique");
+    Check(DownloadNaming.FolderName("Work / Client") == "Work _ Client", "folder");
+});
+Test("clearing history leaves bookmarks and tabs", d =>
+{
+    var m = Open(d); var w = Add(m);
+    m.RecordHistory(w.Id, "https://example.com/", "Example");
+    m.ToggleBookmark(w.Id, "https://example.com/", "Example");
+    m.ClearHistory(w.Id);
+    var after = Open(d).Find(w.Id);
+    Check(after.History.Count == 0 && after.Bookmarks.Count == 1 && after.Tabs.Count >= 1, "scope");
+});
+
 Directory.Delete(sandbox, recursive: true);
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;

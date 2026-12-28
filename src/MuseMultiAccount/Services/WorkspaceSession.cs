@@ -11,7 +11,8 @@ namespace MuseMultiAccount.Services;
 /// </summary>
 public sealed class WorkspaceSession(
     string profileDirectory, double zoom, string theme, bool passwordAutosave,
-    Func<Window?> owner, Action<string> openTab)
+    Func<Window?> owner, Action<string> openTab, string workspaceName = "Workspace",
+    Action<MuseMultiAccount.ViewModels.DownloadViewModel>? onDownload = null)
 {
     private Task<CoreWebView2Environment>? _environmentTask;
     private CoreWebView2Environment? _environment;
@@ -48,7 +49,7 @@ public sealed class WorkspaceSession(
     private async Task<CoreWebView2Environment> CreateEnvironmentAsync()
     {
         _environment = await WebViewEnvironmentManager.CreateAsync(profileDirectory);
-        _policy = new WebViewPolicy(_environment, owner(), zoom, openTab);
+        _policy = new WebViewPolicy(_environment, owner(), zoom, openTab, workspaceName, onDownload);
         return _environment;
     }
 

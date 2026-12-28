@@ -10,9 +10,10 @@ Evolved from Muse Multi-Account Manager: existing accounts migrate to workspaces
 the same profile folders, so their sign-ins are preserved. Stable rollback: tag `v1.0.0`.
 Architecture assessment: `docs/multispace-architecture.md`.
 
-> **Status: Phase 1** — workspaces, multiple tabs, address bar/search, session and tab
-> restore, popup handling, per-site permission prompts. Bookmarks/history/downloads UI,
-> pin/mute/drag, and encrypted backup are later phases. See TESTING.md.
+> **Status: Phase 2** — Phase 1 plus bookmarks bar, per-workspace history, downloads
+> panel (saved to `Downloads\<Workspace name>`), workspace settings (icon/colour,
+> remembered site permissions, clear cache vs cookies/storage vs history), and
+> pin/mute/drag-reorder tabs. Encrypted backup is Phase 3. See TESTING.md.
 
 ## Install on Windows 11 (x64)
 You first need a build (BUILD.md). It produces:
@@ -40,6 +41,11 @@ not beside the EXE. An unsigned EXE can trigger a SmartScreen warning.
 - Sites ask before using microphone/camera/clipboard/notifications/location; the choice
   is remembered per workspace.
 - **Closed workspaces** reopens a closed workspace with its tabs and sign-ins.
+- **☆ / Ctrl+D** bookmarks the page in this workspace; the bookmarks bar opens them.
+  **🕘** shows this workspace's history. **⬇** shows downloads.
+- Right-click a tab to pin, mute, duplicate or close it; drag tabs to reorder.
+- Right-click a workspace for **Workspace settings**: icon, colour, remembered site
+  permissions, and clear-data choices kept clearly separate.
 - **Settings**: theme, zoom, search engine, password autofill opt-in, profile location
   (only while there are no workspaces), version.
 

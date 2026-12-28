@@ -1,0 +1,37 @@
+<Window x:Class="MuseMultiAccount.Views.WorkspaceSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Workspace settings" Width="520" Height="640" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBrush}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="20">
+      <TextBlock x:Name="Heading" Foreground="{DynamicResource TextBrush}" FontWeight="SemiBold"
+                 FontSize="16" Margin="0,0,0,14"/>
+      <TextBlock Text="Icon (one emoji or letter)" Foreground="{DynamicResource MutedBrush}" FontSize="12"/>
+      <TextBox x:Name="IconBox" Margin="0,4,0,12" Padding="8,5" MaxLength="4"
+               Background="{DynamicResource TabBrush}" Foreground="{DynamicResource TextBrush}" BorderThickness="0"/>
+      <TextBlock Text="Colour" Foreground="{DynamicResource MutedBrush}" FontSize="12"/>
+      <WrapPanel x:Name="Palette" Margin="0,6,0,16"/>
+      <TextBlock Text="Site permissions remembered in this workspace" Foreground="{DynamicResource MutedBrush}" FontSize="12"/>
+      <ListBox x:Name="Permissions" Height="130" Margin="0,6,0,8" Background="{DynamicResource TabBrush}"
+               BorderThickness="0" Foreground="{DynamicResource TextBrush}"/>
+      <Button Style="{StaticResource FlatButton}" Content="Reset all site permissions"
+              Background="{DynamicResource TabBrush}" HorizontalAlignment="Left" Click="OnResetPermissions"/>
+      <TextBlock Text="Clear data (this workspace only)" Foreground="{DynamicResource MutedBrush}"
+                 FontSize="12" Margin="0,18,0,6"/>
+      <Button Style="{StaticResource FlatButton}" Content="Clear cache only (keeps sign-ins)"
+              Background="{DynamicResource TabBrush}" HorizontalAlignment="Left" Margin="0,0,0,6" Click="OnClearCache"/>
+      <Button Style="{StaticResource FlatButton}" Content="Clear cookies and site storage (signs out everywhere)"
+              Background="{DynamicResource TabBrush}" HorizontalAlignment="Left" Margin="0,0,0,6" Click="OnClearCookies"/>
+      <Button Style="{StaticResource FlatButton}" Content="Clear history"
+              Background="{DynamicResource TabBrush}" HorizontalAlignment="Left" Click="OnClearHistory"/>
+      <TextBlock x:Name="Status" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,14,0,0"/>
+      <DockPanel Margin="0,18,0,0">
+        <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Save"
+                Background="{DynamicResource ActiveTabBrush}" Click="OnSave"/>
+        <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Cancel"
+                Background="{DynamicResource TabBrush}" Margin="0,0,8,0" Click="OnCancel"/>
+      </DockPanel>
+    </StackPanel>
+  </ScrollViewer>
+</Window>

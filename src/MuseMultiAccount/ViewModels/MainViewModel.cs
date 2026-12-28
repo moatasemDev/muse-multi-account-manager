@@ -20,14 +20,18 @@ public sealed class TabViewModel(BrowserTabState state) : Observable
     public string Title
     {
         get => State.Title;
-        set { State.Title = value; Raise(nameof(Title)); }
+        set { State.Title = value; Raise(nameof(Title)); Raise(nameof(DisplayTitle)); }
     }
     public string Url
     {
         get => State.Url;
         set { State.Url = value; Raise(nameof(Url)); }
     }
-    public void Refresh() { Raise(nameof(Title)); Raise(nameof(Url)); }
+    public bool Pinned => State.Pinned;
+    private bool _isMuted;
+    public bool IsMuted { get => _isMuted; set { _isMuted = value; Raise(nameof(IsMuted)); Raise(nameof(DisplayTitle)); } }
+    public string DisplayTitle => (State.Pinned ? "📌 " : "") + (_isMuted ? "🔇 " : "") + State.Title;
+    public void Refresh() { Raise(nameof(Title)); Raise(nameof(Url)); Raise(nameof(Pinned)); Raise(nameof(DisplayTitle)); }
 }
 
 public sealed class WorkspaceViewModel(Workspace workspace) : Observable
@@ -65,4 +69,15 @@ public sealed class MainViewModel
     }
 
     public WorkspaceViewModel? Find(string id) => Workspaces.FirstOrDefault(w => w.Id == id);
+}
+
+public sealed class DownloadViewModel : Observable
+{
+    public required string FileName { get; init; }
+    public required string FilePath { get; init; }
+    public required string WorkspaceName { get; init; }
+    private string _status = "Downloading...";
+    public string Status { get => _status; set { _status = value; Raise(nameof(Status)); } }
+    private double _progress;
+    public double Progress { get => _progress; set { _progress = value; Raise(nameof(Progress)); } }
 }
